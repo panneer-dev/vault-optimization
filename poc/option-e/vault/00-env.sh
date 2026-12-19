@@ -1,6 +1,8 @@
 # Source this file:  . vault/00-env.sh   (then kubectl/helm in your shell go through container exec too)
 # Picks the Vault target profile: VAULT_TARGET=local-oss (default) | local-ent | test-ent | external-ent
 # Profiles live in config/targets/<name>.env. Variables already set in your shell win over the profile.
+# Never fail silently: name the command and line that stopped a script.
+trap 'echo "xx stopped (exit $?) at ${BASH_SOURCE[0]:-}:${LINENO}: ${BASH_COMMAND}" >&2' ERR
 export POC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 # kubectl/helm access to the cluster (KUBE_ACCESS=exec by default: run inside the node).
 . "$POC_ROOT/lib/kube-access.sh"

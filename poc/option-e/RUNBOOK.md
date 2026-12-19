@@ -83,13 +83,74 @@ scripts/05-scale-test.sh      # TC-07: replicas and a new microservice add no cl
 scripts/04-license-report.sh  # report/clients-per-app.tsv: 2 clients (payments, orders)
 ```
 
+## Add a microservice (Option E)
+
+There is no per-microservice mapping to the application. The application is the namespace:
+
+| What | Where | Per app or per microservice |
+| --- | --- | --- |
+| Entity `app-<app>` with alias `<app>` on `jwt-k8s` | `vault/02-option-e-jwt.sh`, entity loop | once per app |
+| `user_claim = /kubernetes.io/namespace` on every role, so every login from the namespace resolves to alias `<app>` | `vault/02-option-e-jwt.sh`, role JSON | every role |
+| Role `<service>`: `bound_claims` namespace + service account, `token_policies = <app>-<service>` | `vault/02-option-e-jwt.sh` | per microservice |
+| Policy `<app>-<service>` on `kv/data/poc/<app>/<service>` | `vault/01-base.sh` | per microservice |
+| ServiceAccount, VaultStaticSecret, Deployment | `apps/<app>/0N-<service>.yaml` | per microservice |
+| VaultAuth (role and service account) | `apps/<app>/auth-option-e.yaml` | per microservice |
+| The list the scripts loop over | `apps/apps.txt` | per microservice |
+
+`scripts/add-microservice.sh` does all of it for one service and shows that its logins land on
+the app's existing entity:
+
+```bash
+scripts/add-microservice.sh payments payments-reports
+# ...
+# Entity for payments-reports logins: 5c1e...   Entity app-payments: 5c1e...   (same id = no new client)
+```
+
+It appends `payments payments-reports` to `apps/apps.txt`, writes `apps/payments/05-payments-reports.yaml`,
+adds the VaultAuth to the three auth files, and creates the secret, policy and role in Vault. A new
+application (a new namespace) is different: it needs its own entity, so add its lines to
+`apps/apps.txt`, copy an app folder, and re-run `vault/02-option-e-jwt.sh`. That is one new client.
+
+## Optional: CSI mounts and rotating database passwords (Option E)
+
+Run after step 4, before cleaning up Option E.
+
+```bash
+scripts/06-csi-dynamic.sh          # CSI driver + Vault CSI provider; Postgres + database engine (local Vault)
+k -n payments exec deploy/payments-ledger-csi -- ls -l /mnt/secrets   # DB_PASSWORD, SECRET_VERSION, STATIC_DB_PASSWORD
+k -n payments get vaultdynamicsecret                                  # payments-ledger-db-dynamic, -db-static
+k -n payments logs deploy/payments-ledger-db -c dynamic-user --tail 3 # a new Vault-created user every ~2 minutes
+scripts/07-csi-dynamic-tests.sh    # TC-14 to TC-18
+```
+
+* **CSI (files, no Kubernetes Secret).** The Secrets Store CSI driver with the Vault CSI provider mounts
+  `payments-ledger`'s secrets at `/mnt/secrets` and syncs no Secret. The provider logs in on the same
+  `jwt-k8s` mount and role as VSO (`vaultKubernetesMountPath: jwt-k8s`), so it lands on `app-payments`:
+  no extra client. The driver re-reads every 30 s, so rotations reach the files without a restart.
+* **Dynamic users.** `database/creds/payments-ledger` creates a Postgres user per lease (TTL 1 min,
+  max 2 min for the demo). VSO renews it, fetches a new user before max TTL, and restarts
+  `payments-ledger-db`; Vault drops the old user.
+* **Rotating password.** `database/static-creds/payments-ledger-static` rotates the existing user
+  `ledger_static` every 60 s. VSO (`allowStaticCreds: true`) and the CSI file follow it.
+* **Licence.** Neither adds a client: database users are not Vault clients, and every login is still
+  the app's entity. With Kubernetes auth on the CSI provider instead, each service account would be
+  its own entity (Option D numbers).
+* **Enterprise only, not in this POC.** VSO's own CSI driver ("CSI protected secrets") and instant
+  updates (event-driven sync, including database static roles from Enterprise 1.16) need Vault
+  Enterprise. On Community the CSI path is the Vault CSI provider used here, and VSO syncs on
+  `refreshAfter` / lease timing.
+* The database example needs a Vault that can reach the laptop's Postgres, so it runs with
+  `local-oss` / `local-ent` only; on `test-ent` / `external-ent` the CSI part runs alone.
+* Run `vault/04-database.sh` again after `vault/01-base.sh`: the base script rewrites the
+  `payments-payments-ledger` policy without the database paths.
+
 ## 5. Clean up Option E
 
 Option D gets its own clean count: remove the apps, reset Vault, and configure it again.
 
 ```bash
 cp -r report report-option-e       # keep the Option E report; report/ is overwritten by the next run
-scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets and the scale-test payments-reports
+scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets, scale-test payments-reports, Postgres
 scripts/reset-vault.sh             # empty Vault, client counts at zero
 vault/01-base.sh
 vault/03-option-d.sh               # Option D only needs the base policies and the kubernetes mount

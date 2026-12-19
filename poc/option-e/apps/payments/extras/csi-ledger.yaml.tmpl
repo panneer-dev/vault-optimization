@@ -1,0 +1,55 @@
+# CSI example: payments-ledger secrets mounted as FILES in the pod. No Kubernetes Secret is created
+# (syncSecret is off in the driver). The CSI provider logs in on the SAME jwt-k8s mount and role as
+# VSO (Option E), so the login lands on entity app-payments: no extra client.
+# ${VAULT_ADDR_IN_CLUSTER} and ${VAULT_NAMESPACE_LINE} are filled in by scripts/06-csi-dynamic.sh.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: payments-ledger-vault
+  namespace: payments
+spec:
+  provider: vault
+  parameters:
+    vaultAddress: "${VAULT_ADDR_IN_CLUSTER}"
+${VAULT_NAMESPACE_LINE}
+    roleName: payments-ledger
+    vaultKubernetesMountPath: jwt-k8s   # "kubernetes" login type works against a JWT mount
+    audience: vault                      # matches bound_audiences on the role
+    objects: |
+      - objectName: DB_PASSWORD
+        secretPath: kv/data/poc/payments/payments-ledger
+        secretKey: DB_PASSWORD
+      - objectName: SECRET_VERSION
+        secretPath: kv/data/poc/payments/payments-ledger
+        secretKey: SECRET_VERSION
+${STATIC_DB_OBJECT}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-ledger-csi
+  namespace: payments
+  labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger-csi}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: payments-ledger-csi}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger-csi}
+    spec:
+      serviceAccountName: payments-ledger    # same service account, same Vault role
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          # Reads the files on every loop, so rotated values show without a restart.
+          command: ["sh", "-c", "while true; do echo \"$(date -u +%FT%TZ) version=$(cat /mnt/secrets/SECRET_VERSION) files=$(ls /mnt/secrets | tr '\\n' ' ')\"; sleep 30; done"]
+          volumeMounts:
+            - {name: vault-secrets, mountPath: /mnt/secrets, readOnly: true}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}
+      volumes:
+        - name: vault-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes: {secretProviderClass: payments-ledger-vault}

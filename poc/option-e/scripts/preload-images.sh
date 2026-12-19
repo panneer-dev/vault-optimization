@@ -2,7 +2,7 @@
 # Pulls every image the POC needs on the Mac and imports it into each cluster node with ctr,
 # because the node VMs have no internet. Runs automatically from install-cluster.sh (calico),
 # 01-create-lab.sh (vault, vso) and 02-deploy-apps.sh (apps); run it by hand to pre-stage all.
-# Usage: scripts/preload-images.sh [calico|vault|vso|apps|list|all]...   (default: all)
+# Usage: scripts/preload-images.sh [calico|vault|vso|apps|csi|db|list|all]...   (default: all = calico vault vso apps)
 #   list   print the images without loading them
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +25,14 @@ images_for() {
       chart_images hashicorp/vault-secrets-operator "" -f "$ROOT/platform/vso-values.yaml" ;;
     apps)
       manifest_images "$ROOT"/apps/*/0[1-9]-*.yaml ;;
+    csi)
+      command helm repo add secrets-store-csi-driver "${CSI_DRIVER_REPO:-https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts}" >/dev/null 2>&1 || true
+      command helm repo add hashicorp https://helm.releases.hashicorp.com >/dev/null 2>&1 || true
+      chart_images secrets-store-csi-driver/secrets-store-csi-driver "" -f "$ROOT/platform/csi/secrets-store-csi-driver-values.yaml"
+      chart_images hashicorp/vault "" -f "$ROOT/platform/csi/vault-csi-provider-values.yaml"
+      manifest_images "$ROOT"/apps/payments/extras/csi-ledger.yaml.tmpl ;;
+    db)
+      manifest_images "$ROOT"/apps/db/postgres.yaml "$ROOT"/apps/payments/extras/db-ledger.yaml ;;
     *) echo "unknown image set: $1" >&2; return 1 ;;
   esac
 }

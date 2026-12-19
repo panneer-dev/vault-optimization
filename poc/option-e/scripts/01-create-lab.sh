@@ -15,9 +15,8 @@ export RUNTIME="${RUNTIME:-apple}"
 export CLUSTER_NAME="${CLUSTER_NAME:-vso-poc}"
 
 case "$RUNTIME" in
-  apple) if container exec "$CLUSTER_NAME" true </dev/null >/dev/null 2>&1; then
-           echo "Cluster $CLUSTER_NAME already exists: reusing it (install-cluster.sh delete to start over)"
-         else "$ROOT/platform/apple-container/install-cluster.sh" create; fi ;;
+  apple) if [ "${SKIP_CLUSTER:-}" = 1 ]; then echo "SKIP_CLUSTER=1: using cluster $CLUSTER_NAME as it is"
+         else "$ROOT/platform/apple-container/install-cluster.sh" create; fi ;;   # skips creation if it exists
   kind)  kind create cluster --config "$ROOT/platform/kind/kind-cluster.yaml"
          kubectl config use-context "kind-$CLUSTER_NAME" ;;
   *) echo "RUNTIME must be apple or kind" >&2; exit 1 ;;

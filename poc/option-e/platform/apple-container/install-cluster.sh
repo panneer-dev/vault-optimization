@@ -12,6 +12,7 @@
 #   install-cluster.sh images --all           pull every POC image on the Mac and load it into the nodes
 #   install-cluster.sh images [--watch]       relay images that pods are stuck on (safety net)
 #   install-cluster.sh load-image IMG         pull IMG on the Mac and import it into every node
+#   install-cluster.sh exists                 exit 0 if the cluster is there
 #   install-cluster.sh delete                 delete the cluster, its context and the tunnel
 #
 # Settings (env): KUBE_ACCESS=exec|tunnel|direct (default exec, see lib/kube-access.sh) CLUSTER_NAME=vso-poc WORKERS=1 NODE_IMAGE=kindest/node:v1.34.11 NODE_CPUS=4
@@ -181,11 +182,20 @@ install_calico() {
   k wait --for=condition=Ready nodes --all --timeout=10m
 }
 
+# cluster_exists: the cluster command lists it, or its control-plane node container answers.
+cluster_exists() {
+  cluster_cmd list 2>/dev/null | awk '{print $1}' | grep -qx "$CLUSTER_NAME" && return 0
+  container list --all 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$CLUSTER_NAME" && return 0
+  container exec "$CLUSTER_NAME" true </dev/null >/dev/null 2>&1
+}
+
 cmd_create() {
   need jq; need curl; need helm   # helm on the Mac downloads charts; the node has no internet
   [ "$KUBE_ACCESS" = exec ] || need kubectl
   ensure_system
-  if cluster_cmd list 2>/dev/null | awk '{print $1}' | grep -qx "$CLUSTER_NAME"; then die "$CLUSTER_NAME already exists ($0 delete first)"; fi
+  if cluster_exists; then
+    log "Cluster $CLUSTER_NAME already exists: nothing to create ($0 delete to start over)"; return 0
+  fi
   local args=(create --name "$CLUSTER_NAME" --node-image "$NODE_IMAGE" --cni NONE --cpus "$NODE_CPUS" --memory "$CP_MEMORY")
   [ "$WORKERS" -gt 0 ] && args+=(--workers "count=$WORKERS,cpus=$NODE_CPUS,memory=$WORKER_MEMORY")
   [ "$SHARED_IMAGE_STORE" = true ] && args+=(--shared-image-store)
@@ -228,6 +238,7 @@ cmd_delete() {
 
 case "${1:-}" in
   kernel) cmd_kernel ;;
+  exists) if cluster_exists; then echo "$CLUSTER_NAME exists"; else echo "$CLUSTER_NAME not found"; exit 1; fi ;;
   create) cmd_create ;;
   tunnel) shift; cmd_tunnel "$@" ;;
   delete) cmd_delete ;;

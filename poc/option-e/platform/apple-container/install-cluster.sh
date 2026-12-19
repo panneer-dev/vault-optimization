@@ -11,12 +11,14 @@
 #   install-cluster.sh tunnel [--stop]        (re)start the container exec tunnel to the API server
 #   install-cluster.sh delete                 delete the cluster, its context and the tunnel
 #
-# Settings (env): CLUSTER_NAME=vso-poc WORKERS=1 NODE_IMAGE=kindest/node:v1.34.11 NODE_CPUS=4
+# Settings (env): KUBE_ACCESS=exec|tunnel|direct (default exec, see lib/kube-access.sh) CLUSTER_NAME=vso-poc WORKERS=1 NODE_IMAGE=kindest/node:v1.34.11 NODE_CPUS=4
 #   CP_MEMORY=4g WORKER_MEMORY=4g CALICO_VERSION=v3.31.6 API_TUNNEL=auto|always|never
 # Needs: container (>= 1.7.1), kubectl, helm, jq, curl, socat (brew install socat) for the tunnel.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# KUBE_ACCESS=exec (default): kubectl and helm run inside the control-plane node via container exec.
+. "$HERE/../../lib/kube-access.sh"
 CLUSTER_NAME="${CLUSTER_NAME:-vso-poc}"
 WORKERS="${WORKERS:-1}"
 NODE_IMAGE="${NODE_IMAGE:-kindest/node:v1.34.11}"
@@ -70,7 +72,7 @@ cmd_kernel() {
 
 # --- API access ---------------------------------------------------------------
 node_ip() { container inspect "$CLUSTER_NAME" 2>/dev/null | jq -r '.[0].status.networks[0].ipv4Address // empty' | cut -d/ -f1 || true; }
-kube_cluster() { kubectl config view -o jsonpath="{.contexts[?(@.name==\"$CLUSTER_NAME\")].context.cluster}"; }
+kube_cluster() { command kubectl config view -o jsonpath="{.contexts[?(@.name==\"$CLUSTER_NAME\")].context.cluster}"; }
 
 # A corporate VPN can own the route to Apple container's VM subnet (utun interface).
 vpn_blocks() {
@@ -103,7 +105,7 @@ SH
     echo $! > "$pidf"; sleep 1
     kill -0 "$(cat "$pidf")" 2>/dev/null || die "The tunnel did not start; see $RUN_DIR/api-$CLUSTER_NAME.log (port $TUNNEL_PORT in use?)"
   fi
-  kubectl config set-cluster "$(kube_cluster)" --server="https://127.0.0.1:$TUNNEL_PORT" >/dev/null
+  command kubectl config set-cluster "$(kube_cluster)" --server="https://127.0.0.1:$TUNNEL_PORT" >/dev/null
   log "kubectl reaches $CLUSTER_NAME through container exec on https://127.0.0.1:$TUNNEL_PORT"
 }
 
@@ -112,7 +114,7 @@ api_direct() {
   local ip; ip="$(node_ip)"
   [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
   [ "$(curl -sk --max-time 5 "https://$ip:6443/readyz" 2>/dev/null || true)" = ok ] || return 1
-  kubectl config set-cluster "$(kube_cluster)" --server="https://$ip:6443" >/dev/null
+  command kubectl config set-cluster "$(kube_cluster)" --server="https://$ip:6443" >/dev/null
   warn "Using the node address https://$ip:6443 for the API server"
 }
 
@@ -142,10 +144,10 @@ check_kernel() {
 
 use_context() {
   local found
-  found="$(kubectl config get-contexts -o name | grep -x "$CLUSTER_NAME" || kubectl config get-contexts -o name | grep -F "$CLUSTER_NAME" | head -n1 || true)"
+  found="$(command kubectl config get-contexts -o name | grep -x "$CLUSTER_NAME" || command kubectl config get-contexts -o name | grep -F "$CLUSTER_NAME" | head -n1 || true)"
   [ -n "$found" ] || die "No kubectl context for $CLUSTER_NAME after create"
-  [ "$found" = "$CLUSTER_NAME" ] || { kubectl config delete-context "$CLUSTER_NAME" >/dev/null 2>&1 || true; kubectl config rename-context "$found" "$CLUSTER_NAME" >/dev/null; }
-  kubectl config use-context "$CLUSTER_NAME" >/dev/null
+  [ "$found" = "$CLUSTER_NAME" ] || { command kubectl config delete-context "$CLUSTER_NAME" >/dev/null 2>&1 || true; command kubectl config rename-context "$found" "$CLUSTER_NAME" >/dev/null; }
+  command kubectl config use-context "$CLUSTER_NAME" >/dev/null
 }
 
 # Apple's virtual NIC with TSO/GSO/GRO on can stall VXLAN traffic between nodes; turn them off.
@@ -162,31 +164,43 @@ install_calico() {
   pod_cidr="$(k -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' | awk '/podSubnet:/ {print $2}')"
   export POD_CIDR="${pod_cidr:-10.244.0.0/16}"
   log "Calico $CALICO_VERSION (VXLAN, BGP off, pod CIDR $POD_CIDR)"
+  local values; values="$(mktemp -t calico-values).yaml"
+  perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$HERE/calico-values.yaml" > "$values"
   helm repo add projectcalico "$CALICO_REPO" >/dev/null 2>&1 || true
   helm repo update projectcalico >/dev/null
   helm --kube-context "$CLUSTER_NAME" upgrade --install calico projectcalico/tigera-operator --version "$CALICO_VERSION" \
-    -n tigera-operator --create-namespace \
-    -f <(perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$HERE/calico-values.yaml") \
-    --wait --timeout 10m
+    -n tigera-operator --create-namespace -f "$values" --wait --timeout 10m
+  rm -f "$values"
   log "Waiting for nodes to become Ready"
   k wait --for=condition=Ready nodes --all --timeout=10m
 }
 
 cmd_create() {
-  need kubectl; need helm; need jq; need curl
+  need jq; need curl
+  [ "$KUBE_ACCESS" = exec ] || { need kubectl; need helm; }
   ensure_system
   if cluster_cmd list 2>/dev/null | awk '{print $1}' | grep -qx "$CLUSTER_NAME"; then die "$CLUSTER_NAME already exists ($0 delete first)"; fi
   local args=(create --name "$CLUSTER_NAME" --node-image "$NODE_IMAGE" --cni NONE --cpus "$NODE_CPUS" --memory "$CP_MEMORY")
   [ "$WORKERS" -gt 0 ] && args+=(--workers "count=$WORKERS,cpus=$NODE_CPUS,memory=$WORKER_MEMORY")
   log "Creating $CLUSTER_NAME ($NODE_IMAGE, $WORKERS worker(s)), CNI none"
   cluster_cmd "${args[@]}"
-  use_context
-  wait_api
+  if [ "$KUBE_ACCESS" = exec ]; then
+    log "Waiting for the API server (checked inside the node through container exec)"
+    local i=0; until k get --raw /readyz --request-timeout=10s >/dev/null 2>&1; do
+      i=$((i + 10)); [ "$i" -lt "${API_WAIT:-300}" ] || die "API server did not answer inside $CLUSTER_NAME in ${API_WAIT:-300}s"; sleep 10; done
+  else
+    use_context
+    wait_api
+  fi
   check_kernel
   nic_offload_off
   install_calico
   k get nodes -o wide
-  log "Cluster $CLUSTER_NAME is ready (context $CLUSTER_NAME). After a sleep or restart, if kubectl hangs: $0 tunnel"
+  if [ "$KUBE_ACCESS" = exec ]; then
+    log "Cluster $CLUSTER_NAME is ready. kubectl runs inside the node: container exec $CLUSTER_NAME kubectl ... (or source vault/00-env.sh for the wrapper)"
+  else
+    log "Cluster $CLUSTER_NAME is ready (context $CLUSTER_NAME). After a sleep or restart, if kubectl hangs: $0 tunnel"
+  fi
 }
 
 cmd_tunnel() {
@@ -198,8 +212,8 @@ cmd_tunnel() {
 cmd_delete() {
   tunnel_stop
   cluster_cmd delete --name "$CLUSTER_NAME" >/dev/null 2>&1 || cluster_cmd delete "$CLUSTER_NAME" >/dev/null 2>&1 || true
-  kubectl config delete-context "$CLUSTER_NAME" >/dev/null 2>&1 || true
-  kubectl config delete-cluster "$CLUSTER_NAME" >/dev/null 2>&1 || true
+  command kubectl config delete-context "$CLUSTER_NAME" >/dev/null 2>&1 || true
+  command kubectl config delete-cluster "$CLUSTER_NAME" >/dev/null 2>&1 || true
   log "Deleted $CLUSTER_NAME"
 }
 

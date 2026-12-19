@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 # Deploys both sample apps with the chosen auth model, against the current VAULT_TARGET.
-# Usage: scripts/02-deploy-apps.sh option-e   |   scripts/02-deploy-apps.sh option-d
+# Usage: scripts/02-deploy-apps.sh option-e | option-d | clean
+#   clean: delete the payments and orders namespaces (apps, VaultAuths, synced Secrets, scale-test extra).
+#          Vault configuration is kept.
 # Switching models needs no separate clean-up: the previous model's Secrets, VaultStaticSecrets and
 # the scale-test extra are removed first, then the script waits until every Secret is re-synced.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
-require_vault || exit 1
 MODEL="${1:-option-e}"
+case "$MODEL" in
+  clean)
+    for app in payments orders; do kubectl delete namespace "$app" --ignore-not-found --wait=true; done
+    echo "Apps removed (Vault configuration kept)."; exit 0 ;;
+  option-e|option-d) ;;
+  *) echo "Usage: $0 option-e | option-d | clean" >&2; exit 1 ;;
+esac
+require_vault || exit 1
 AUTH_FILE="auth-$MODEL.yaml"
 [ "$MODEL" = option-d ] && [ "$OPTION_D_METHOD" = jwt ] && AUTH_FILE="auth-option-d-jwt.yaml"
 

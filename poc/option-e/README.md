@@ -91,7 +91,9 @@ itself needs a proxy, export `HTTPS_PROXY` before running.
 ### Create the cluster
 
 ```bash
-brew install socat jq vault helm                # helm runs on the Mac to pull charts; plus Apple container >= 1.7.1 (macOS 26 for workers)
+brew install socat jq helm                      # helm runs on the Mac to pull charts; plus Apple container >= 1.7.1 (macOS 26 for workers)
+brew tap hashicorp/tap && brew install hashicorp/tap/vault   # vault CLI (not in Homebrew core); optional for the local Vault:
+                                                # without it the scripts run the CLI inside the vault-0 pod
 platform/apple-container/install-cluster.sh kernel   # once per Mac: node kernel with VXLAN for Calico
 platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico (kubectl/helm inside the node)
 KUBE_ACCESS=tunnel platform/apple-container/install-cluster.sh create   # alternative: kubectl on the Mac via the tunnel

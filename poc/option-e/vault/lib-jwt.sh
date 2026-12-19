@@ -24,6 +24,6 @@ configure_jwt_mount() {
 
 # mount_accessor <mount-path>: the accessor, or a placeholder in DRY_RUN when the mount does not exist yet.
 mount_accessor() {
-  local a; a="$(command vault auth list -format=json 2>/dev/null | jq -r ".\"$1/\".accessor // empty")"
+  local a; a="$(vault auth list -format=json 2>/dev/null | jq -r ".\"$1/\".accessor // empty")"
   echo "${a:-<accessor-of-$1>}"
 }

@@ -20,6 +20,30 @@ done < "$_profile"
 [ -n "${VAULT_CACERT:-}" ] || unset VAULT_CACERT
 export OPTION_D_MOUNT; OPTION_D_MOUNT="$([ "$OPTION_D_METHOD" = jwt ] && echo jwt-k8s-svc || echo kubernetes)"
 
+# Vault CLI: the Mac's `vault` if installed (brew tap hashicorp/tap && brew install hashicorp/tap/vault),
+# otherwise, for a Vault in the cluster, the same CLI inside the vault-0 pod through kubectl exec.
+# stdin goes to the pod only when the last argument is "-" (policy/role JSON from a heredoc).
+_vault_cli() {
+  if [ "${VAULT_CLI:-}" = mac ]; then command vault "$@"; return; fi
+  local ns_env=(); [ -n "${VAULT_NAMESPACE:-}" ] && ns_env=(VAULT_NAMESPACE="$VAULT_NAMESPACE")
+  if [ "${*: -1}" = "-" ]; then
+    kubectl -n vault exec -i vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" "${ns_env[@]}" vault "$@"
+  else
+    kubectl -n vault exec vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" "${ns_env[@]}" vault "$@" </dev/null
+  fi
+}
+if command -v vault >/dev/null 2>&1; then
+  export VAULT_CLI=mac
+elif [ "$VAULT_MODE" = local ]; then
+  export VAULT_CLI=pod
+  [ -n "${_VAULT_CLI_NOTE:-}" ] || { echo "Note: no vault CLI on the Mac, running it inside vault-0 (install: brew tap hashicorp/tap && brew install hashicorp/tap/vault)" >&2; export _VAULT_CLI_NOTE=1; }
+  vault() { _vault_cli "$@"; }
+  export -f vault _vault_cli 2>/dev/null || true
+else
+  echo "The vault CLI is needed for VAULT_TARGET=$VAULT_TARGET: brew tap hashicorp/tap && brew install hashicorp/tap/vault" >&2
+  return 1 2>/dev/null || exit 1
+fi
+
 # MANAGE_VAULT_CONFIG=false (or DRY_RUN=1): print every Vault change instead of making it,
 # so the platform team can apply it through their own onboarding. Reads still run.
 if [ "$MANAGE_VAULT_CONFIG" = false ] || [ "${DRY_RUN:-0}" = 1 ]; then
@@ -27,10 +51,10 @@ if [ "$MANAGE_VAULT_CONFIG" = false ] || [ "${DRY_RUN:-0}" = 1 ]; then
   vault() {
     case "$1" in
       write|delete|policy|auth|secrets|audit|kv)
-        if [ "$1 $2" = "auth list" ] || [ "$1 $2" = "policy list" ] || [ "$1 $2" = "kv get" ]; then command vault "$@"; return; fi
-        case " $* " in *"/login "*) command vault "$@"; return ;; esac   # logins are tests, not changes
+        if [ "$1 $2" = "auth list" ] || [ "$1 $2" = "policy list" ] || [ "$1 $2" = "kv get" ]; then _vault_cli "$@"; return; fi
+        case " $* " in *"/login "*) _vault_cli "$@"; return ;; esac   # logins are tests, not changes
         echo "vault $*"; [ "${*: -1}" = "-" ] && sed 's/^/    /'; return 0 ;;
-      *) command vault "$@" ;;
+      *) _vault_cli "$@" ;;
     esac
   }
   export -f vault 2>/dev/null || true

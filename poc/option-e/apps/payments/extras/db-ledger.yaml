@@ -1,0 +1,58 @@
+# Dynamic and rotating database passwords for payments-ledger, through VSO (Option E VaultAuth).
+#   payments-ledger-db-dynamic: Vault CREATES a short-lived Postgres user (database/creds); VSO renews
+#     the lease and fetches a new user before max_ttl, then restarts the Deployment.
+#   payments-ledger-db-static:  Vault ROTATES the password of the existing user ledger_static
+#     (database/static-creds, rotation_period 60s); VSO syncs each new password.
+# Dynamic secrets do not add clients: the client is still the app's entity that logs in.
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultDynamicSecret
+metadata: {name: payments-ledger-db-dynamic, namespace: payments}
+spec:
+  vaultAuthRef: payments-ledger
+  mount: database
+  path: creds/payments-ledger
+  renewalPercent: 67
+  revoke: true                     # revoke the Postgres user when this resource is deleted
+  destination: {name: payments-ledger-db-dynamic, create: true}
+  rolloutRestartTargets:
+    - {kind: Deployment, name: payments-ledger-db}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultDynamicSecret
+metadata: {name: payments-ledger-db-static, namespace: payments}
+spec:
+  vaultAuthRef: payments-ledger
+  mount: database
+  path: static-creds/payments-ledger-static
+  allowStaticCreds: true           # static role: same user, rotated password
+  destination: {name: payments-ledger-db-static, create: true}
+  rolloutRestartTargets:
+    - {kind: Deployment, name: payments-ledger-db}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-ledger-db
+  namespace: payments
+  labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger-db}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: payments-ledger-db}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger-db}
+    spec:
+      serviceAccountName: payments-ledger
+      containers:
+        - name: dynamic-user
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "while true; do echo \"$(date -u +%FT%TZ) $(PGPASSWORD=$password psql -h postgres.db.svc.cluster.local -U $username -d app -tAc 'select current_user' 2>&1)\"; sleep 20; done"]
+          envFrom: [{secretRef: {name: payments-ledger-db-dynamic}}]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+        - name: static-user
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "while true; do echo \"$(date -u +%FT%TZ) $(PGPASSWORD=$password psql -h postgres.db.svc.cluster.local -U $username -d app -tAc 'select current_user' 2>&1)\"; sleep 20; done"]
+          envFrom: [{secretRef: {name: payments-ledger-db-static}}]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}

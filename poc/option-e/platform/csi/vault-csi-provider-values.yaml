@@ -1,0 +1,13 @@
+# Vault CSI provider only (hashicorp/vault chart with the server and injector off).
+# Installed as its own release in namespace vault-csi, so the dev Vault is never touched.
+server:
+  enabled: false
+injector:
+  enabled: false
+csi:
+  enabled: true
+  image:
+    pullPolicy: IfNotPresent
+  agent:
+    image:
+      pullPolicy: IfNotPresent

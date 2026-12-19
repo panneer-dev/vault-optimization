@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys both sample apps with the chosen auth model, against the current VAULT_TARGET.
 # Usage: scripts/02-deploy-apps.sh option-e | option-d | clean
-#   clean: delete the payments and orders namespaces (apps, VaultAuths, synced Secrets, scale-test extra).
+#   clean: delete the payments, orders and db namespaces (apps, VaultAuths, synced Secrets, extras).
 #          Vault configuration is kept.
 # Switching models needs no separate clean-up: the previous model's Secrets, VaultStaticSecrets and
 # the scale-test extra are removed first, then the script waits until every Secret is re-synced.
@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODEL="${1:-option-e}"
 case "$MODEL" in
   clean)
-    for app in payments orders; do kubectl delete namespace "$app" --ignore-not-found --wait=true; done
+    for ns in payments orders db; do kubectl delete namespace "$ns" --ignore-not-found --wait=true; done
     echo "Apps removed (Vault configuration kept)."; exit 0 ;;
   option-e|option-d) ;;
   *) echo "Usage: $0 option-e | option-d | clean" >&2; exit 1 ;;

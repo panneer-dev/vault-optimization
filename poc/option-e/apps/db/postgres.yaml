@@ -1,0 +1,45 @@
+# PostgreSQL for the dynamic and rotating password examples (POC only: password in plain text).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: db
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: postgres-init, namespace: db}
+data:
+  01-init.sql: |
+    -- Existing application user whose password Vault rotates (static role).
+    CREATE ROLE ledger_static LOGIN PASSWORD 'initial-not-used';
+    CREATE TABLE ledger (id serial PRIMARY KEY, amount numeric, created_at timestamptz DEFAULT now());
+    GRANT SELECT, INSERT ON ledger TO ledger_static;
+    GRANT USAGE, SELECT ON SEQUENCE ledger_id_seq TO ledger_static;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: db, labels: {app.kubernetes.io/name: postgres}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent   # imported from the Mac; never pulled in the node
+          env:
+            - {name: POSTGRES_PASSWORD, value: poc-root-password}   # Vault's connection user; POC only
+            - {name: POSTGRES_DB, value: app}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: ["pg_isready", "-U", "postgres"]}, periodSeconds: 5}
+          volumeMounts: [{name: init, mountPath: /docker-entrypoint-initdb.d}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 256Mi}}
+      volumes: [{name: init, configMap: {name: postgres-init}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: db}
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports: [{port: 5432, targetPort: 5432}]

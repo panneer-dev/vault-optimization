@@ -10,7 +10,7 @@
 #   KUBE_ACCESS=exec (default): kubectl/helm run inside the node via container exec (lib/kube-access.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RUNTIME="${RUNTIME:-apple}"
+export RUNTIME="${RUNTIME:-apple}"
 . "$ROOT/vault/00-env.sh"
 export CLUSTER_NAME="${CLUSTER_NAME:-vso-poc}"
 
@@ -21,10 +21,11 @@ case "$RUNTIME" in
   *) echo "RUNTIME must be apple or kind" >&2; exit 1 ;;
 esac
 
-relay_start; trap relay_stop EXIT   # Vault and VSO images come through the Mac if a node cannot pull them
+relay_start; trap relay_stop EXIT   # safety net: images the preload missed come through the Mac
 kubectl apply -f "$ROOT/platform/oidc-discovery-rbac.yaml"
 helm repo add hashicorp https://helm.releases.hashicorp.com >/dev/null 2>&1 || true
 helm repo update hashicorp
+"$ROOT/scripts/preload-images.sh" vault vso   # pulled on the Mac, imported into the nodes
 
 VSO_ARGS=(-f "$ROOT/platform/vso-values.yaml" --set defaultVaultConnection.address="$VAULT_ADDR_IN_CLUSTER")
 if [ "$VAULT_MODE" = local ]; then

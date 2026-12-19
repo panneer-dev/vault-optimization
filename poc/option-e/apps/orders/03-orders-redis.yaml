@@ -44,6 +44,7 @@ spec:
       containers:
         - name: redis
           image: redis:7.4
+          imagePullPolicy: IfNotPresent   # imported from the Mac; never pulled in the node
           command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
           env:
             - name: REDIS_PASSWORD

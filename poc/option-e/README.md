@@ -74,16 +74,19 @@ The node VMs cannot reach the internet (only the Mac can), so nothing is downloa
 | --- | --- |
 | helm binary | downloaded on the Mac from get.helm.sh into `~/.vso-poc/cache`, copied into every node with `container exec -i` |
 | Helm charts | `helm repo add` / `helm pull` run on the Mac; the `.tgz` is copied into the node and installed from the file |
-| Images | the cluster is created with `--shared-image-store`; an image relay runs during create, lab and deploy: any pod stuck in `ErrImagePull`/`ImagePullBackOff` gets its image pulled on the Mac (`container image pull`), imported into each node (`ctr -n k8s.io images import`) and the pod is recreated |
+| Images | every image is pulled on the Mac (`container image pull`), saved and imported into each node with `ctr -n k8s.io images import` **before** the chart or manifest that uses it is applied: Calico (operator plus the images it deploys, listed by `operator --print-images=list`), Vault (Community or Enterprise), VSO, busybox and Redis. Chart images come from `helm template` with the POC values, app images from the manifests. Pull policies are `IfNotPresent`, so kubelet uses the imported copy. |
+| Safety net | the cluster uses `--shared-image-store`, and an image relay runs during create, lab and deploy: a pod stuck in `ErrImagePull`/`ImagePullBackOff` gets its image pulled on the Mac and loaded, and the pod is recreated |
 
 ```bash
-platform/apple-container/install-cluster.sh images           # relay stuck images once
-platform/apple-container/install-cluster.sh images --watch   # keep relaying (log: ~/.vso-poc/run/relay.log)
-platform/apple-container/install-cluster.sh load-image busybox:1.36   # preload one image
+scripts/preload-images.sh list        # every image the POC needs
+scripts/preload-images.sh             # pre-stage all of them (calico, vault, vso, apps); safe to re-run
+platform/apple-container/install-cluster.sh load-image busybox:1.36   # load one more image
+platform/apple-container/install-cluster.sh images --watch            # relay stuck images (log: ~/.vso-poc/run/relay.log)
 ```
 
-Set `IMAGE_RELAY=never` to turn the relay off, or `SHARED_IMAGE_STORE=false` if your container
-version lacks the flag. If the Mac itself needs a proxy, export `HTTPS_PROXY` before running.
+Images already in a node are skipped. Set `PRELOAD_IMAGES=false` or `IMAGE_RELAY=never` to turn
+either off, or `SHARED_IMAGE_STORE=false` if your container version lacks the flag. If the Mac
+itself needs a proxy, export `HTTPS_PROXY` before running.
 
 ### Create the cluster
 

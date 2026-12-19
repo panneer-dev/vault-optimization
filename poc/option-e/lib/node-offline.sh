@@ -5,9 +5,9 @@
 #   helm binary   downloaded on the Mac for the node's architecture, copied to /usr/local/bin/helm
 #   helm charts   `helm repo add/update` and `helm pull` run on the Mac; the node installs from
 #                 the copied .tgz
-#   images        clusters are created with Apple container's shared image store (nodes pull
-#                 through the Mac); the image relay also pulls any image a pod is stuck on
-#                 (ErrImagePull/ImagePullBackOff) on the Mac and imports it into every node
+#   images        every image (Calico, Vault, VSO, sample apps, Redis) is pulled on the Mac,
+#                 saved and imported into each node with ctr before it is used; pull policies
+#                 are IfNotPresent. The image relay catches anything missed (ErrImagePull)
 CACHE_DIR="${CACHE_DIR:-$HOME/.vso-poc/cache}"
 IMAGE_RELAY="${IMAGE_RELAY:-auto}"          # auto | never
 
@@ -60,18 +60,81 @@ chart_to_node() {
 }
 
 # --- images ---------------------------------------------------------------------------------
-# load_image IMG: pull on the Mac (if needed) and import into every node's containerd.
+# Every image the POC needs is pulled on the Mac and imported into each node's containerd
+# before the chart or manifest that uses it is applied (preload_images). Pull policies are
+# IfNotPresent, so kubelet uses the imported copy. The relay below is only a safety net for
+# an image the lists missed.
+PRELOAD_IMAGES="${PRELOAD_IMAGES:-true}"     # true | false
+
+# norm_image IMG -> the name containerd stores (busybox:1.36 -> docker.io/library/busybox:1.36)
+norm_image() {
+  local i="$1" first="${1%%/*}"
+  case "$i" in
+    */*) case "$first" in *.*|*:*|localhost) echo "$i" ;; *) echo "docker.io/$i" ;; esac ;;
+    *) echo "docker.io/library/$i" ;;
+  esac
+}
+_node_has_image() {
+  container exec "$1" ctr --namespace k8s.io images ls -q </dev/null 2>/dev/null | grep -Fxq "$(norm_image "$2")"
+}
+
+# load_image IMG: pull on the Mac (if needed) and import into every node that lacks it.
 load_image() {
-  local img="$1" tmp n; tmp="$(mktemp -d)"
-  container image inspect "$img" >/dev/null 2>&1 || {
-    _olog "Pulling $img on the Mac"; container image pull --platform "linux/$(node_arch)" "$img" >/dev/null || { rm -rf "$tmp"; return 1; }; }
-  container image save --platform "linux/$(node_arch)" --output "$tmp/image.tar" "$img" 2>/dev/null \
-    || container image save --output "$tmp/image.tar" "$img" || { rm -rf "$tmp"; return 1; }
+  local img="$1" tmp="" n arch; arch="$(node_arch)"
   for n in $(_all_nodes); do
+    _node_has_image "$n" "$img" && continue
+    if [ -z "$tmp" ]; then
+      tmp="$(mktemp -d)"
+      container image inspect "$img" >/dev/null 2>&1 || {
+        _olog "Pulling $img on the Mac"
+        container image pull --platform "linux/$arch" "$img" >/dev/null || { rm -rf "$tmp"; return 1; }; }
+      container image save --platform "linux/$arch" --output "$tmp/image.tar" "$img" 2>/dev/null \
+        || container image save --output "$tmp/image.tar" "$img" || { rm -rf "$tmp"; return 1; }
+    fi
     _olog "Loading $img into $n"
-    container exec -i "$n" ctr --namespace k8s.io images import --platform "linux/$(node_arch)" - < "$tmp/image.tar" >/dev/null || true
+    container exec -i "$n" ctr --namespace k8s.io images import --platform "linux/$arch" - < "$tmp/image.tar" >/dev/null \
+      || _olog "Could not import $img into $n"
   done
-  rm -rf "$tmp"
+  [ -z "$tmp" ] || rm -rf "$tmp"
+}
+
+# preload_images IMG...: load each image (duplicates and blanks ignored).
+preload_images() {
+  [ "$PRELOAD_IMAGES" = true ] || return 0
+  [ "${RUNTIME:-apple}" = kind ] && return 0   # kind nodes pull through the host's network
+  command -v container >/dev/null || return 0
+  local img
+  for img in $(printf '%s\n' "$@" | awk 'NF' | sort -u); do load_image "$img" || _olog "Could not preload $img (the relay will retry)"; done
+}
+
+# _images_in: image references in rendered YAML on stdin.
+_images_in() { sed -nE 's/^[[:space:]-]*image:[[:space:]]*["\x27]?([^"\x27[:space:]]+).*/\1/p' | sort -u; }
+
+# chart_images REF VERSION [helm template args...]: images a chart renders with these values
+# (rendered on the Mac).
+chart_images() {
+  local ref="$1" ver="$2"; shift 2
+  command helm template poc "$ref" ${ver:+--version "$ver"} "$@" 2>/dev/null | _images_in
+}
+
+# manifest_images FILE...: images in plain manifests.
+manifest_images() { cat "$@" | _images_in; }
+
+# calico_images: the operator image plus the Calico images the operator deploys. The list
+# comes from the operator itself (--print-images=list), else the standard component set.
+CALICO_COMPONENTS="${CALICO_COMPONENTS:-node cni kube-controllers typha pod2daemon-flexvol csi node-driver-registrar}"
+calico_images() {
+  local op list c re
+  op="$(chart_images projectcalico/tigera-operator "$CALICO_VERSION" "$@" | grep -m1 'tigera/operator' || true)"
+  [ -n "$op" ] && echo "$op"
+  re="/calico/($(echo "$CALICO_COMPONENTS" | tr ' ' '|')):"
+  list=""
+  if [ -n "$op" ]; then
+    container image inspect "$op" >/dev/null 2>&1 || container image pull --platform "linux/$(node_arch)" "$op" >/dev/null 2>&1 || true
+    list="$(container run --rm "$op" --print-images=list 2>/dev/null | grep -E "$re" | grep -v windows || true)"
+  fi
+  if [ -n "$list" ]; then echo "$list"
+  else for c in $CALICO_COMPONENTS; do echo "${CALICO_IMAGE_REGISTRY:-docker.io}/calico/$c:$CALICO_VERSION"; done; fi
 }
 
 # image_relay_once: pods stuck pulling -> pull on the Mac, import into nodes, delete the pods.

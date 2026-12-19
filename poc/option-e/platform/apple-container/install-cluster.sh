@@ -9,7 +9,8 @@
 #   install-cluster.sh kernel                 set a node kernel with VXLAN (once per Mac)
 #   install-cluster.sh create                 create the cluster and install Calico
 #   install-cluster.sh tunnel [--stop]        (re)start the container exec tunnel to the API server
-#   install-cluster.sh images [--watch]       pull images that pods are stuck on via the Mac and load them
+#   install-cluster.sh images --all           pull every POC image on the Mac and load it into the nodes
+#   install-cluster.sh images [--watch]       relay images that pods are stuck on (safety net)
 #   install-cluster.sh load-image IMG         pull IMG on the Mac and import it into every node
 #   install-cluster.sh delete                 delete the cluster, its context and the tunnel
 #
@@ -171,6 +172,8 @@ install_calico() {
   perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$HERE/calico-values.yaml" > "$values"
   helm repo add projectcalico "$CALICO_REPO" >/dev/null 2>&1 || true
   helm repo update projectcalico >/dev/null
+  log "Loading Calico images into the nodes (pulled on the Mac)"
+  preload_images $(calico_images -f "$values")
   helm upgrade --install calico projectcalico/tigera-operator --version "$CALICO_VERSION" \
     -n tigera-operator --create-namespace -f "$values" --wait --timeout 10m
   rm -f "$values"
@@ -228,7 +231,12 @@ case "${1:-}" in
   create) cmd_create ;;
   tunnel) shift; cmd_tunnel "$@" ;;
   delete) cmd_delete ;;
-  images) if [ "${2:-}" = --watch ]; then while :; do image_relay_once; sleep 15; done; else image_relay_once; fi ;;
+  images)
+    case "${2:-}" in
+      --watch) while :; do image_relay_once; sleep 15; done ;;
+      --all)   "$HERE/../../scripts/preload-images.sh" ;;
+      *)       image_relay_once ;;
+    esac ;;
   load-image) [ -n "${2:-}" ] || die "Usage: $0 load-image IMAGE"; load_image "$2" ;;
-  *) sed -n '2,22p' "$0"; exit 1 ;;
+  *) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0"; exit 1 ;;
 esac

@@ -3,3 +3,8 @@ defaultVaultConnection:
   enabled: true
   address: http://vault.vault.svc.cluster.local:8200
   skipTLSVerify: false
+# Images are imported into the nodes from the Mac (scripts/preload-images.sh): never pull in the node.
+controller:
+  manager:
+    image:
+      pullPolicy: IfNotPresent

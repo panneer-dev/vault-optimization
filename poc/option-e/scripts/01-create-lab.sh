@@ -26,7 +26,7 @@ relay_start; trap relay_stop EXIT   # safety net: images the preload missed come
 kubectl apply -f "$ROOT/platform/oidc-discovery-rbac.yaml"
 helm repo add hashicorp https://helm.releases.hashicorp.com >/dev/null 2>&1 || true
 helm repo update hashicorp
-"$ROOT/scripts/preload-images.sh" vault vso   # pulled on the Mac, imported into the nodes
+"$ROOT/scripts/preload-images.sh" vault vso || echo "!! image preload failed; continuing (the image relay loads images pods get stuck on)" >&2   # pulled on the Mac, imported into the nodes
 
 VSO_ARGS=(-f "$ROOT/platform/vso-values.yaml" --set defaultVaultConnection.address="$VAULT_ADDR_IN_CLUSTER")
 if [ "$VAULT_MODE" = local ]; then

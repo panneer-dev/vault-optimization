@@ -108,17 +108,23 @@ preload_images() {
 }
 
 # _images_in: image references in rendered YAML on stdin.
-_images_in() { sed -nE 's/^[[:space:]-]*image:[[:space:]]*["\x27]?([^"\x27[:space:]]+).*/\1/p' | sort -u; }
+_images_in() { tr -d "\"'" | sed -nE 's/^[[:space:]-]*image:[[:space:]]*([^[:space:]]+).*/\1/p' | sort -u; }
 
 # chart_images REF VERSION [helm template args...]: images a chart renders with these values
 # (rendered on the Mac).
 chart_images() {
   local ref="$1" ver="$2"; shift 2
-  command helm template poc "$ref" ${ver:+--version "$ver"} "$@" 2>/dev/null | _images_in
+  # --kube-version: some charts (VSO) require a newer Kubernetes than helm's offline default.
+  local out
+  if ! out="$(command helm template poc "$ref" ${ver:+--version "$ver"} --kube-version "${KUBE_VERSION:-1.34.0}" "$@" 2>&1)"; then
+    _olog "Could not list the images of $ref (helm template failed); the image relay will load them instead: $(echo "$out" | tail -n1)"
+    return 0
+  fi
+  echo "$out" | _images_in
 }
 
 # manifest_images FILE...: images in plain manifests.
-manifest_images() { cat "$@" | _images_in; }
+manifest_images() { cat "$@" | _images_in || true; }
 
 # calico_images: the operator image plus the Calico images the operator deploys. The list
 # comes from the operator itself (--print-images=list), else the standard component set.

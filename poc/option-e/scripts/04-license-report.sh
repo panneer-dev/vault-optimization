@@ -46,27 +46,35 @@ if ! jq -e -s 'map(select(.mount_path | test("jwt-k8s|kubernetes"))) | length > 
   done
 fi
 
-# One row per billable client. Option E rows carry the app entity name; Option D rows
-# carry the service account from Kubernetes-auth alias metadata.
-jq -r -s '
-  ["model","mount","client_id","application","microservice"],
+# Option E mounts: jwt-k8s, plus one jwt-k8s-<env> per environment (scripts/09-multi-env.sh).
+# jwt-k8s-svc is the Option D JWT mount.
+JQ_DEFS='def isE: (.mount_path | test("jwt-k8s(-[a-z0-9]+)?/$")) and ((.mount_path | test("jwt-k8s-svc/$")) | not);
+         def app: (.entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name);'
+# One row per client and alias. Option E rows carry the app entity name and the alias (the
+# namespace, so the environment shows); Option D rows carry the service account from alias metadata.
+# An entity with several aliases (one per environment mount) is still ONE client: same client_id.
+jq -r -s "$JQ_DEFS"'
+  ["model","mount","alias","client_id","application","microservice"],
   ( .[] | select(.mount_path | test("jwt-k8s|kubernetes")) |
-    [ (if (.mount_path | test("jwt-k8s/$")) then "E per-app" else "D per-microservice" end),
-      .mount_path, .client_id[0:8],
-      ( .entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name ),
-      ( if (.mount_path | test("jwt-k8s/$")) then "(all services of app)" else (.entity_alias_metadata.service_account_name // "?") end ) ] )
+    [ (if isE then "E per-app" else "D per-microservice" end),
+      .mount_path, (.entity_alias_name // "?"), .client_id[0:8], app,
+      ( if isE then "(all services of app)" else (.entity_alias_metadata.service_account_name // "?") end ) ] )
   | @tsv' "$OUT/export.jsonl" | tee "$OUT/clients.tsv" | column -t -s $'\t'
 
 echo
-echo "--- Summary: billable clients per application, per model ---"
-jq -r -s '
-  ( ["application","option_E_clients","option_D_clients"] | @tsv ),
+echo "--- Summary: billable clients per application, per model (unique client_id) ---"
+jq -r -s "$JQ_DEFS"'
+  ( ["application","option_E_clients","option_D_clients","aliases_seen"] | @tsv ),
   ( [ .[] | select(.mount_path | test("jwt-k8s|kubernetes")) |
-      { model: (if (.mount_path | test("jwt-k8s/$")) then "E" else "D" end),
-        app: ( .entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name ) } ]
+      { model: (if isE then "E" else "D" end), app: app, id: .client_id, alias: (.entity_alias_name // "?") } ]
     | group_by(.app)[] |
-      [ .[0].app, ([ .[] | select(.model=="E") ] | length), ([ .[] | select(.model=="D") ] | length) ] | @tsv )
-' "$OUT/export.jsonl" | tee "$OUT/clients-per-app.tsv" | column -t
+      [ .[0].app,
+        ([ .[] | select(.model=="E") | .id ] | unique | length),
+        ([ .[] | select(.model=="D") | .id ] | unique | length),
+        ([ .[] | .alias ] | unique | join(",")) ] | @tsv ),
+  ( [ .[] | select(.mount_path | test("jwt-k8s|kubernetes")) | .client_id ] | unique | length |
+      ["TOTAL unique clients", tostring, "", ""] | @tsv )
+' "$OUT/export.jsonl" | tee "$OUT/clients-per-app.tsv" | column -t -s $'\t'
 
 echo
 echo "=== C. Option E usage per microservice (audit log; not billable, for chargeback/visibility) ==="

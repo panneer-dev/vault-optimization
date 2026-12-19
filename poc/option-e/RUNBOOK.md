@@ -144,6 +144,48 @@ scripts/07-csi-dynamic-tests.sh    # TC-14 to TC-18
 * Run `vault/04-database.sh` again after `vault/01-base.sh`: the base script rewrites the
   `payments-payments-ledger` policy without the database paths.
 
+## Optional: the same 2 clients across dev, qa, uat and perf (Option E)
+
+Run after step 4. It deploys `payments-api` and `orders-api` into `payments-dev`, `payments-qa`,
+`payments-uat`, `payments-perf`, `orders-dev`, ... (8 namespaces) and checks that Vault still counts
+**2 clients**, one per application.
+
+```bash
+scripts/09-multi-env.sh            # mounts, aliases, policies, roles, 8 namespaces, then the checks
+scripts/04-license-report.sh       # one row per alias; summary counts unique clients per app
+# Expected summary (Option E only):
+#   application  option_E_clients  aliases_seen
+#   orders       1                 orders,orders-dev,orders-perf,orders-qa,orders-uat
+#   payments     1                 payments,payments-dev,payments-perf,payments-qa,payments-uat
+#   TOTAL unique clients 2
+v read -format=json identity/entity/name/app-payments | jq -r '.data.aliases[] | "\(.mount_path) \(.name)"'
+```
+
+Optional settings: `ENVS="dev qa"` for fewer environments, `SERVICES="payments:payments-api payments:payments-ledger orders:orders-api"`
+for more services per environment.
+
+How it maps:
+
+| Piece | Per | Example |
+|---|---|---|
+| JWT auth mount | environment | `jwt-k8s-dev`, `jwt-k8s-qa`, `jwt-k8s-uat`, `jwt-k8s-perf` (same cluster keys) |
+| Entity (the billable client) | application | `app-payments`, `app-orders`: created once in step 2 |
+| Alias on the entity | application, per environment mount | `payments-dev` on `jwt-k8s-dev` -> `app-payments` |
+| Role | microservice, per environment | `auth/jwt-k8s-dev/role/payments-api`, bound to namespace `payments-dev` and its service account |
+| Policy and KV path | microservice, per environment | `payments-payments-api-dev` reads `kv/poc/dev/payments/payments-api` |
+
+* **Why a mount per environment.** Roles use `user_claim` = namespace, so a login from `payments-dev`
+  needs an alias named `payments-dev`. An entity can have only one alias per auth mount, and
+  `app-payments` already has `payments` on `jwt-k8s`. On that one mount, Vault would create a new entity per
+  environment namespace: 2 apps x 4 environments = 8 clients. With one mount per environment, each
+  app entity gets one alias per mount, and Vault counts an entity once whichever alias logs in.
+* **Isolation still holds.** The script checks that a `payments-dev` token is refused by the `perf` role
+  and cannot read `kv/poc/perf/...`.
+* **Real environments.** If each environment is its own cluster, each cluster has its own JWT mount
+  anyway (different signing keys), and the app entity gets one alias per cluster mount, with the same
+  result. This only holds within one Vault: separate prod and non-prod Vaults count their clients separately.
+* Remove it with `scripts/09-multi-env.sh clean` (also part of step 5).
+
 ## 5. Clean up Option E
 
 Option D gets its own clean count: remove the apps, reset Vault, and configure it again.
@@ -151,6 +193,7 @@ Option D gets its own clean count: remove the apps, reset Vault, and configure i
 ```bash
 cp -r report report-option-e       # keep the Option E report; report/ is overwritten by the next run
 scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets, scale-test payments-reports, Postgres
+scripts/09-multi-env.sh clean      # only if you ran the dev/qa/uat/perf example
 scripts/reset-vault.sh             # empty Vault, client counts at zero
 vault/01-base.sh
 vault/03-option-d.sh               # Option D only needs the base policies and the kubernetes mount

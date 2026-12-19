@@ -8,6 +8,20 @@ Mac prerequisites: Apple container, `brew install jq helm socat`. The vault CLI 
 the local Vault (`brew tap hashicorp/tap && brew install hashicorp/tap/vault`); without it the
 scripts run the CLI inside the `vault-0` pod.
 
+## Start over
+
+Two levels. The light reset keeps the cluster and is what you normally want.
+
+```bash
+# Light reset (keeps the cluster, Calico, Vault and VSO installs): ~1 minute
+scripts/02-deploy-apps.sh clean    # deletes the payments and orders namespaces
+scripts/reset-vault.sh             # restarts the dev-mode Vault: empty, client counts back to zero
+# then continue at step 2
+
+# Full reset (deletes the cluster): then start at install-cluster.sh create and step 1
+scripts/99-cleanup.sh
+```
+
 ## 0. Shell helpers and cluster health
 
 ```bash
@@ -70,13 +84,33 @@ scripts/05-scale-test.sh      # TC-07: replicas and a new microservice add no cl
 scripts/04-license-report.sh  # report/clients-per-app.tsv: 2 clients (payments, orders)
 ```
 
-## 5. Option D comparison (one client per microservice)
+## 5. Clean up Option E
+
+Option D gets its own clean count: remove the apps, reset Vault, and configure it again.
 
 ```bash
-scripts/02-deploy-apps.sh option-d
-MOUNT=kubernetes scripts/03-run-tests.sh
-scripts/04-license-report.sh  # 7 clients on the kubernetes mount, one per microservice
+cp -r report report-option-e       # keep the Option E report; report/ is overwritten by the next run
+scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets and the scale-test payments-reports
+scripts/reset-vault.sh             # empty Vault, client counts at zero
+vault/01-base.sh
+vault/03-option-d.sh               # Option D only needs the base policies and the kubernetes mount
+k get ns payments orders           # NotFound for both
+v auth list                        # token/ and kubernetes/ only
 ```
+
+## 6. Option D: one client per microservice
+
+```bash
+scripts/02-deploy-apps.sh option-d          # ends with "All Secrets synced with option-d"
+k get vaultauth -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,METHOD:.spec.method   # all kubernetes
+k get vaultstaticsecret -A                  # 7 resources
+MOUNT=kubernetes scripts/03-run-tests.sh    # TC-04b (entity per app) is skipped for Option D
+scripts/04-license-report.sh                # 7 clients, one per microservice
+```
+
+If a Secret does not sync, the deploy script prints its events. Also check
+`v read auth/kubernetes/role/orders-api` and
+`k -n vault-secrets-operator-system logs deploy/vault-secrets-operator-controller-manager | tail`.
 
 Reports are in `./report/`: `clients.tsv`, `clients-per-app.tsv`, `usage-per-microservice.tsv`,
 plus the raw `monthly.json`, `export.jsonl` and `audit.log`.

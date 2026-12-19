@@ -1,0 +1,97 @@
+{{- /*
+One namespace per environment (non-prod) or one namespace (prod). In each: per microservice a
+service account, a VaultAuth on the shared JWT mount and one VaultStaticSecret per secret.
+Names are derived, never typed: namespace <app>[-<env>], Vault role <namespace>-<service>.
+*/ -}}
+{{- $v := .Values -}}
+{{- if not $v.app }}{{ fail "app is empty: pass the app's inventory file as a values file" }}{{ end -}}
+{{- $prod := eq $v.vaultTier "prod" -}}
+{{- $envs := ternary (list "prod") $v.environments $prod -}}
+{{- range $env := $envs }}
+{{- $ns := ternary $v.app (printf "%s-%s" $v.app $env) $prod }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: {{ $v.app }}
+    gitops.poc/managed: "true"
+    gitops.poc/environment: {{ $env }}
+  annotations:
+    gitops.poc/owner: {{ $v.owner | quote }}
+    argocd.argoproj.io/sync-wave: "-1"
+{{- range $svc := $v.services }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $svc.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/part-of: {{ $v.app }}, app.kubernetes.io/name: {{ $svc.name }}}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: {{ $svc.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/part-of: {{ $v.app }}, app.kubernetes.io/name: {{ $svc.name }}}
+spec:
+  method: jwt
+  mount: {{ $v.mount }}
+  jwt:
+    role: {{ $ns }}-{{ $svc.name }}      # created by the Vault sync pipeline, bound to this namespace and service account
+    serviceAccount: {{ $svc.name }}
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+{{- range $s := $svc.secrets }}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: {{ $s.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/part-of: {{ $v.app }}, app.kubernetes.io/name: {{ $svc.name }}}
+spec:
+  vaultAuthRef: {{ $svc.name }}
+  mount: {{ $v.kvMount }}
+  type: kv-v2
+  path: {{ $v.kvPrefix }}/{{ $env }}/{{ $s.path }}
+  refreshAfter: {{ $v.refreshAfter }}
+  hmacSecretData: true
+  destination:
+    name: {{ $s.name }}
+    create: true
+{{- if $v.demo.enabled }}
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: {{ $svc.name }}
+{{- end }}
+{{- end }}
+{{- if $v.demo.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $svc.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/part-of: {{ $v.app }}, app.kubernetes.io/name: {{ $svc.name }}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $svc.name }}}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: {{ $v.app }}, app.kubernetes.io/name: {{ $svc.name }}}
+    spec:
+      serviceAccountName: {{ $svc.name }}
+      containers:
+        - name: app
+          image: {{ $v.demo.image }}
+          imagePullPolicy: IfNotPresent   # imported from the Mac; never pulled in the node
+          command: ["sh", "-c", "while true; do echo \"$(date -u +%FT%TZ) {{ $svc.name }} in {{ $ns }} version=$SECRET_VERSION\"; sleep 30; done"]
+          envFrom:
+            - secretRef: {name: {{ (index $svc.secrets 0).name }}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}
+{{- end }}
+{{- end }}
+{{- end }}

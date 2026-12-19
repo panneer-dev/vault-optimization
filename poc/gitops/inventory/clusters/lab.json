@@ -1,0 +1,6 @@
+{
+  "cluster": "lab",
+  "vault": "nonprod",
+  "region": "laptop",
+  "server": "https://kubernetes.default.svc"
+}

@@ -1,0 +1,36 @@
+# A Git server inside the cluster, because the lab nodes have no internet and Argo CD cannot reach
+# GitHub. scripts/20-publish.sh copies poc/gitops into it as a commit on main; Argo CD reads
+# git://gitops-git.argocd.svc.cluster.local/gitops.git. Not for production: no auth, no TLS.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitops-git
+  namespace: argocd
+  labels: {app.kubernetes.io/name: gitops-git}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: gitops-git}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: gitops-git}
+    spec:
+      containers:
+        - name: git
+          image: ${GIT_IMAGE}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /srv/git && exec git daemon --reuseaddr --export-all --base-path=/srv/git /srv/git
+          ports: [{name: git, containerPort: 9418}]
+          volumeMounts: [{name: repos, mountPath: /srv}]
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumes: [{name: repos, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitops-git
+  namespace: argocd
+spec:
+  selector: {app.kubernetes.io/name: gitops-git}
+  ports: [{name: git, port: 9418, targetPort: git}]

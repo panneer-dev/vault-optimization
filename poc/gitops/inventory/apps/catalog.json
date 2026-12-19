@@ -1,0 +1,9 @@
+{
+  "app": "catalog",
+  "owner": "team-catalog",
+  "environments": ["dev", "qa"],
+  "services": [
+    {"name": "catalog-api",    "secrets": [{"name": "catalog-api-db",    "path": "catalog/catalog-api/db"}]},
+    {"name": "catalog-search", "secrets": [{"name": "catalog-search-db", "path": "catalog/catalog-search/db"}]}
+  ]
+}

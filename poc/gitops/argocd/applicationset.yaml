@@ -1,0 +1,45 @@
+# One Argo CD application per app per cluster: every cluster registered with a vault-tier label
+# (prod or nonprod) x every inventory/apps/*.json file. Each renders charts/app-secrets with the
+# app's file as its values and the cluster's tier as a parameter.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: app-secrets
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchExpressions:
+                  - {key: vault-tier, operator: In, values: [prod, nonprod]}
+          - git:
+              repoURL: "${GIT_URL}"
+              revision: main
+              requeueAfterSeconds: 30   # POC: pick up a new app file quickly
+              files:
+                - path: inventory/apps/*.json
+  template:
+    metadata:
+      name: '{{.app}}-{{.name}}'
+      labels: {gitops.poc/app: '{{.app}}', gitops.poc/cluster: '{{.name}}'}
+      finalizers: [resources-finalizer.argocd.argoproj.io]   # deleting the application deletes what it created
+    spec:
+      project: app-secrets
+      source:
+        repoURL: "${GIT_URL}"
+        targetRevision: main
+        path: charts/app-secrets
+        helm:
+          valueFiles: ['../../{{.path.path}}/{{.path.filename}}']
+          parameters:
+            - {name: vaultTier, value: '{{index .metadata.labels "vault-tier"}}'}
+            - {name: cluster, value: '{{.name}}'}
+      destination:
+        server: '{{.server}}'
+        namespace: default    # every object in the chart names its own namespace
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}

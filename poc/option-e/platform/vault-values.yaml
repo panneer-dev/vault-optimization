@@ -2,6 +2,8 @@
 # The chart's default hashicorp/vault image is used; pin server.image.tag to your production
 # minor version if you want an exact match. For Enterprise use vault-values-ent.yaml instead.
 server:
+  image:
+    pullPolicy: IfNotPresent   # imported into the nodes from the Mac (scripts/preload-images.sh)
   dev:
     enabled: true
     devRootToken: root

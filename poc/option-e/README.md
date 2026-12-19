@@ -39,7 +39,7 @@ Direct access to the API server from the Mac is blocked on corporate laptops, so
 (`KUBE_ACCESS=exec`, `lib/kube-access.sh`) **kubectl and helm run inside the control-plane node**
 through `container exec`, with the node's `/etc/kubernetes/admin.conf`. The scripts call `kubectl`
 and `helm` as usual; shell functions copy any `-f`/`--values`/`--from-file` file into the node,
-pass stdin only when an argument is `-`, and install helm in the node on first use.
+pass stdin only when an argument is `-`, and copy helm into the node on first use.
 Source `vault/00-env.sh` to get the same `kubectl`/`helm` in your own shell.
 
 | `KUBE_ACCESS` | kubectl and helm run | Needs |
@@ -65,10 +65,33 @@ scripts/forward.sh --list
 Restart forwards after the Mac sleeps. If even a loopback listener is blocked, run the Vault CLI
 in the pod instead: `kubectl -n vault exec -i vault-0 -- vault <command>`.
 
+### No internet inside the node
+
+The node VMs cannot reach the internet (only the Mac can), so nothing is downloaded inside a node.
+`lib/node-offline.sh` fetches everything on the Mac and copies it in:
+
+| What | How |
+| --- | --- |
+| helm binary | downloaded on the Mac from get.helm.sh into `~/.vso-poc/cache`, copied into every node with `container exec -i` |
+| Helm charts | `helm repo add` / `helm pull` run on the Mac; the `.tgz` is copied into the node and installed from the file |
+| Images | every image is pulled on the Mac (`container image pull`), saved and imported into each node with `ctr -n k8s.io images import` **before** the chart or manifest that uses it is applied: Calico (operator plus the images it deploys, listed by `operator --print-images=list`), Vault (Community or Enterprise), VSO, busybox and Redis. Chart images come from `helm template` with the POC values, app images from the manifests. Pull policies are `IfNotPresent`, so kubelet uses the imported copy. |
+| Safety net | the cluster uses `--shared-image-store`, and an image relay runs during create, lab and deploy: a pod stuck in `ErrImagePull`/`ImagePullBackOff` gets its image pulled on the Mac and loaded, and the pod is recreated |
+
+```bash
+scripts/preload-images.sh list        # every image the POC needs
+scripts/preload-images.sh             # pre-stage all of them (calico, vault, vso, apps); safe to re-run
+platform/apple-container/install-cluster.sh load-image busybox:1.36   # load one more image
+platform/apple-container/install-cluster.sh images --watch            # relay stuck images (log: ~/.vso-poc/run/relay.log)
+```
+
+Images already in a node are skipped. Set `PRELOAD_IMAGES=false` or `IMAGE_RELAY=never` to turn
+either off, or `SHARED_IMAGE_STORE=false` if your container version lacks the flag. If the Mac
+itself needs a proxy, export `HTTPS_PROXY` before running.
+
 ### Create the cluster
 
 ```bash
-brew install socat jq vault                     # plus Apple container >= 1.7.1 (macOS 26 for workers)
+brew install socat jq vault helm                # helm runs on the Mac to pull charts; plus Apple container >= 1.7.1 (macOS 26 for workers)
 platform/apple-container/install-cluster.sh kernel   # once per Mac: node kernel with VXLAN for Calico
 platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico (kubectl/helm inside the node)
 KUBE_ACCESS=tunnel platform/apple-container/install-cluster.sh create   # alternative: kubectl on the Mac via the tunnel

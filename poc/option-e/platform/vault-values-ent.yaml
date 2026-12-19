@@ -5,6 +5,7 @@ server:
   image:
     repository: hashicorp/vault-enterprise
     tag: "1.21.1-ent"          # match the Enterprise version you run in production (check Docker Hub tags)
+    pullPolicy: IfNotPresent   # imported into the nodes from the Mac (scripts/preload-images.sh)
   enterpriseLicense:
     secretName: vault-ent-license
     secretKey: license

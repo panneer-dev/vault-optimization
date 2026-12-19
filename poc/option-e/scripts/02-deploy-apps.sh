@@ -13,6 +13,8 @@ with_ns() {
   if [ -n "${VAULT_NAMESPACE:-}" ]; then sed "s|^spec:$|spec:\n  namespace: $VAULT_NAMESPACE|" "$1"; else cat "$1"; fi
 }
 
+"$ROOT/scripts/preload-images.sh" apps   # busybox and redis pulled on the Mac, imported into the nodes
+relay_start; trap relay_stop EXIT       # safety net for anything missed
 for app in payments orders; do
   kubectl apply -f "$ROOT/apps/$app/00-namespace.yaml"
   with_ns "$ROOT/apps/$app/$AUTH_FILE" | kubectl apply -f -
@@ -22,6 +24,6 @@ done
 for app in payments orders; do
   kubectl -n $app annotate vaultstaticsecret --all poc/redeploy="$(date +%s)" --overwrite >/dev/null
 done
-sleep 20
+sleep 45
 kubectl get vaultauth,vaultstaticsecret,secret -n payments
 kubectl get vaultauth,vaultstaticsecret,secret -n orders

@@ -1,0 +1,20 @@
+# The only things the app-secrets applications may create: app namespaces and the Vault access
+# objects inside them (plus the POC's stand-in Deployments). Anything else in the chart is refused.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: app-secrets
+  namespace: argocd
+spec:
+  description: Option E Vault access per application, generated from the inventory
+  sourceRepos: ["${GIT_URL}"]
+  destinations:
+    - server: "*"
+      namespace: "*"
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ServiceAccount}
+    - {group: secrets.hashicorp.com, kind: VaultAuth}
+    - {group: secrets.hashicorp.com, kind: VaultStaticSecret}
+    - {group: apps, kind: Deployment}

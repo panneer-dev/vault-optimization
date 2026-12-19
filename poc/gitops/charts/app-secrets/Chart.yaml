@@ -1,0 +1,5 @@
+apiVersion: v2
+name: app-secrets
+description: Option E Vault access for one application on one cluster, rendered from its inventory file
+type: application
+version: 0.1.0

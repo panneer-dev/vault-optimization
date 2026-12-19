@@ -1,0 +1,15 @@
+# Argo CD for the offline lab: images are imported from the Mac (pull policy IfNotPresent),
+# no Dex and no notifications, one replica of everything. The UI runs without TLS behind a
+# port-forward (scripts/forward.sh in ../option-e).
+global:
+  image:
+    imagePullPolicy: IfNotPresent
+dex:
+  enabled: false
+notifications:
+  enabled: false
+configs:
+  params:
+    server.insecure: true
+  cm:
+    timeout.reconciliation: 60s

@@ -1,0 +1,19 @@
+# The app's inventory file (inventory/apps/<app>.json) is passed as a values file and fills these.
+app: ""
+owner: ""
+environments: []      # non-prod: one namespace per environment, <app>-<env>; prod: one namespace, <app>
+services: []          # [{name, secrets: [{name, path}]}]
+
+# Set per cluster by the ApplicationSet, from the Argo CD cluster secret's labels.
+vaultTier: nonprod    # prod | nonprod
+cluster: ""
+
+mount: jwt-gitops     # the JWT auth mount the Vault sync pipeline manages
+kvMount: kv
+kvPrefix: gitops      # secrets live at <kvMount>/<kvPrefix>/<env>/<secret path>
+refreshAfter: 30s
+
+# POC only: a stand-in Deployment per microservice that prints its secret, so VSO has a restart target.
+demo:
+  enabled: true
+  image: busybox:1.36

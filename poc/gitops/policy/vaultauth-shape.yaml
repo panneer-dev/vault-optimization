@@ -1,0 +1,37 @@
+# Built-in admission policy (Kubernetes 1.30+, no controller to install): in a namespace the
+# platform manages, a VaultAuth must use the platform's JWT mount, and its Vault role must be the
+# one made for its own namespace and service account (<namespace>-<serviceAccount>). So nobody can
+# point a microservice at another app's role, or at a mount the sync pipeline does not manage.
+# Vault enforces the same binding again: each role only accepts its own namespace and service account.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: gitops-vaultauth-shape
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [secrets.hashicorp.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [vaultauths]
+  validations:
+    - expression: "object.spec.method == 'jwt'"
+      message: "VaultAuth must use the jwt method (Option E)"
+    - expression: "has(object.spec.mount) && object.spec.mount == 'jwt-gitops'"
+      message: "VaultAuth must use the platform mount jwt-gitops"
+    - expression: >-
+        has(object.spec.jwt) && has(object.spec.jwt.role) && has(object.spec.jwt.serviceAccount) &&
+        object.spec.jwt.role == object.metadata.namespace + '-' + object.spec.jwt.serviceAccount
+      messageExpression: "'Vault role must be ' + object.metadata.namespace + '-<serviceAccount>, the role made for this namespace and service account'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: gitops-vaultauth-shape
+spec:
+  policyName: gitops-vaultauth-shape
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {gitops.poc/managed: "true"}

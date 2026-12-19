@@ -58,13 +58,13 @@ if [ "$KUBE_ACCESS" = exec ]; then
       esac
       out+=("$a"); prev="$a"
     done
-    printf '%s\0' "${out[@]}"
+    printf '%s\0' ${out[@]+"${out[@]}"}
   }
   kubectl() {
     local args=(); _NEED_STDIN=0
     while IFS= read -r -d '' x; do args+=("$x"); done < <(_node_args "$@")
     case " $* " in *" - "*|*" -f - "*|*" -i "*) _NEED_STDIN=1 ;; esac
-    _node_run "$_NEED_STDIN" env KUBECONFIG="$NODE_KUBECONFIG" kubectl "${args[@]}"
+    _node_run "$_NEED_STDIN" env KUBECONFIG="$NODE_KUBECONFIG" kubectl ${args[@]+"${args[@]}"}
   }
   # helm: repo commands run on the Mac; install/upgrade/template pull the chart on the Mac and
   # install it from the copied .tgz in the node (no egress from the node).
@@ -91,10 +91,10 @@ if [ "$KUBE_ACCESS" = exec ]; then
     esac
     if [ "${pulled:-0}" = 1 ]; then   # the version is baked into the downloaded .tgz
       local kept=(); for ((i=0; i<${#raw[@]}; i++)); do [ "${raw[i]}" = --version ] && { i=$((i+1)); continue; }; kept+=("${raw[i]}"); done
-      raw=("${kept[@]}")
+      raw=(${kept[@]+"${kept[@]}"})
     fi
     _NEED_STDIN=0
-    while IFS= read -r -d '' x; do args+=("$x"); done < <(_node_args "${raw[@]}")
-    _node_run 0 env KUBECONFIG="$NODE_KUBECONFIG" HOME=/root helm "${args[@]}"
+    while IFS= read -r -d '' x; do args+=("$x"); done < <(_node_args ${raw[@]+"${raw[@]}"})
+    _node_run 0 env KUBECONFIG="$NODE_KUBECONFIG" HOME=/root helm ${args[@]+"${args[@]}"}
   }
 fi

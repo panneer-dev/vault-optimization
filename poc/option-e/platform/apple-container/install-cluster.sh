@@ -200,7 +200,7 @@ cmd_create() {
   [ "$WORKERS" -gt 0 ] && args+=(--workers "count=$WORKERS,cpus=$NODE_CPUS,memory=$WORKER_MEMORY")
   [ "$SHARED_IMAGE_STORE" = true ] && args+=(--shared-image-store)
   log "Creating $CLUSTER_NAME ($NODE_IMAGE, $WORKERS worker(s)), CNI none"
-  cluster_cmd "${args[@]}"
+  cluster_cmd ${args[@]+"${args[@]}"}
   if [ "$KUBE_ACCESS" = exec ]; then
     log "Waiting for the API server (checked inside the node through container exec)"
     local i=0; until k get --raw /readyz --request-timeout=10s >/dev/null 2>&1; do

@@ -39,7 +39,7 @@ for a in "${@:-all}"; do
 done
 [ "${#SETS[@]}" -gt 0 ] || SETS=(calico vault vso apps)
 
-IMAGES="$(for s in "${SETS[@]}"; do images_for "$s"; done | awk 'NF' | sort -u)"
+IMAGES="$(for s in ${SETS[@]+"${SETS[@]}"}; do images_for "$s"; done | awk 'NF' | sort -u)"
 if [ "$LIST_ONLY" = true ]; then echo "$IMAGES"; exit 0; fi
 echo "Loading $(echo "$IMAGES" | wc -l | tr -d ' ') image(s) into the nodes: $(echo $IMAGES)"
 preload_images $IMAGES

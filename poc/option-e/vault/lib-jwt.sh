@@ -18,7 +18,7 @@ configure_jwt_mount() {
       kubectl get --raw /openid/v1/jwks | python3 -I "$POC_ROOT/vault/jwks-to-pem.py" \
         | awk '/BEGIN/{k=""} {k=k $0 "\n"} /END/{printf "%s%c", k, 0}')
     [ "${#keys[@]}" -gt 0 ] || { echo "no signing keys found in the cluster JWKS" >&2; return 1; }
-    vault write "auth/$mount/config" "${keys[@]}" bound_issuer="$issuer"
+    vault write "auth/$mount/config" ${keys[@]+"${keys[@]}"} bound_issuer="$issuer"
   fi
 }
 

@@ -27,9 +27,9 @@ _vault_cli() {
   if [ "${VAULT_CLI:-}" = mac ]; then command vault "$@"; return; fi
   local ns_env=(); [ -n "${VAULT_NAMESPACE:-}" ] && ns_env=(VAULT_NAMESPACE="$VAULT_NAMESPACE")
   if [ "${*: -1}" = "-" ]; then
-    kubectl -n vault exec -i vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" "${ns_env[@]}" vault "$@"
+    kubectl -n vault exec -i vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" ${ns_env[@]+"${ns_env[@]}"} vault "$@"
   else
-    kubectl -n vault exec vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" "${ns_env[@]}" vault "$@" </dev/null
+    kubectl -n vault exec vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" ${ns_env[@]+"${ns_env[@]}"} vault "$@" </dev/null
   fi
 }
 if command -v vault >/dev/null 2>&1; then

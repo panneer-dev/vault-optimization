@@ -51,7 +51,7 @@ else
 fi
 
 helm install vault-secrets-operator hashicorp/vault-secrets-operator \
-  -n vault-secrets-operator-system --create-namespace "${VSO_ARGS[@]}"
+  -n vault-secrets-operator-system --create-namespace ${VSO_ARGS[@]+"${VSO_ARGS[@]}"}
 kubectl -n vault-secrets-operator-system rollout status deploy --timeout=300s
 
 if [ "$VAULT_MODE" = local ]; then

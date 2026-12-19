@@ -6,7 +6,8 @@
 #   VAULT_TARGET=local-ent:           Vault Enterprise in the cluster, needs VAULT_LICENSE
 #   VAULT_TARGET=test-ent | external-ent: no Vault in the cluster; VSO points at that Vault
 #   (profiles: config/targets/*.env)
-# Needs: kubectl, helm, jq, vault CLI; plus Apple container + socat (apple) or docker + kind (kind).
+# Needs: jq, vault CLI, socat, Apple container (apple); kubectl + helm on the Mac only for KUBE_ACCESS=tunnel|direct or kind.
+#   KUBE_ACCESS=exec (default): kubectl/helm run inside the node via container exec (lib/kube-access.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUNTIME="${RUNTIME:-apple}"
@@ -35,6 +36,7 @@ if [ "$VAULT_MODE" = local ]; then
     helm install vault hashicorp/vault -n vault -f "$ROOT/platform/vault-values.yaml"
   fi
   kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=300s
+  "$ROOT/scripts/forward.sh" vault vault 8200     # Vault API + UI on http://127.0.0.1:8200 (container exec, no API server)
 else
   echo "VAULT_TARGET=$VAULT_TARGET: using the Vault at $VAULT_ADDR_IN_CLUSTER (namespace ${VAULT_NAMESPACE:-root})"
   if [ -n "${VAULT_CACERT:-}" ]; then
@@ -50,8 +52,7 @@ helm install vault-secrets-operator hashicorp/vault-secrets-operator \
 kubectl -n vault-secrets-operator-system rollout status deploy --timeout=300s
 
 if [ "$VAULT_MODE" = local ]; then
-  echo "Now run in another terminal:  kubectl -n vault port-forward svc/vault 8200:8200"
-  echo "(port-forward goes through the API server, so it also works over the container exec tunnel)"
+  echo "Vault API and UI: http://127.0.0.1:8200 (token root). Restart the forward after a sleep: scripts/forward.sh vault vault 8200"
 else
   echo "Now log in to $VAULT_ADDR (e.g. vault login -method=oidc) and run the vault/ scripts"
 fi

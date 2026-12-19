@@ -66,6 +66,24 @@ if [ -n "$missing" ]; then
     echo "--- ${m%%/*}/${m#*/}: last events" >&2
     kubectl -n "${m%%/*}" describe vaultstaticsecret "${m#*/}" | tail -8 >&2
   done
+  # Probe the first unsynced service the way VSO does: log in with its role, list the token's
+  # policies, read its KV path, and show the policy. This tells a missing policy, a role without
+  # token_policies and a stale VSO token apart.
+  m="${missing# }"; m="${m%% *}"; papp="${m%%/*}"; psvc="${m#*/}"
+  pmount=jwt-k8s; [ "$MODEL" = option-d ] && pmount="$OPTION_D_MOUNT"
+  echo "--- probe: $papp/$psvc via auth/$pmount" >&2
+  ptok_jwt="$(kubectl -n "$papp" create token "$psvc" --audience vault --duration 10m)"
+  plogin="$(vault write -format=json "auth/$pmount/login" role="$psvc" jwt="$ptok_jwt" 2>&1)" || true
+  echo "token policies: $(echo "$plogin" | jq -c '.auth.policies' 2>/dev/null || echo "$plogin" | tail -n 3)" >&2
+  ptok="$(echo "$plogin" | jq -r '.auth.client_token // empty' 2>/dev/null)"
+  if [ -n "$ptok" ]; then
+    if VAULT_TOKEN="$ptok" vault kv get "kv/poc/$papp/$psvc" >/dev/null 2>&1; then
+      echo "direct read of kv/poc/$papp/$psvc with a fresh token: OK -> VSO holds a stale token; run: kubectl -n vault-secrets-operator-system rollout restart deploy" >&2
+    else
+      echo "direct read of kv/poc/$papp/$psvc with a fresh token: DENIED -> policy problem; re-run vault/01-base.sh" >&2
+    fi
+  fi
+  echo "policy $papp-$psvc:" >&2; vault policy read "$papp-$psvc" >&2 || echo "  (missing: re-run vault/01-base.sh)" >&2
   exit 1
 fi
 echo "All Secrets synced with $MODEL"

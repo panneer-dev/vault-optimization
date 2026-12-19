@@ -118,7 +118,7 @@ vi config/targets/test-ent.env          # VAULT_ADDR, VAULT_ADDR_IN_CLUSTER, VAU
 export VAULT_TARGET=test-ent
 vault login -method=oidc                # your own token; see the profile for the rights it needs
 scripts/01-create-lab.sh                # cluster + VSO pointed at the test Vault (no in-cluster Vault)
-vault/01-base.sh && vault/02-option-e-jwt.sh && vault/03-option-d.sh
+vault/01-base.sh && vault/02-option-e-jwt.sh   # Option E only; vault/03-option-d.sh later, for the comparison
 scripts/02-deploy-apps.sh option-e      # VaultAuth objects get spec.namespace = VAULT_NAMESPACE
 ```
 
@@ -126,7 +126,7 @@ For `external-ent`, run the `vault/` scripts to print the exact Vault changes, h
 platform team's onboarding, then deploy and test as above. On external Vaults:
 
 * Vault cannot reach the laptop cluster, so the JWT mounts trust the cluster's JWKS as PEM keys
-  (`vault/jwks-to-pem.py`). Re-run `vault/02-option-e-jwt.sh` and `vault/03-option-d.sh` after
+  (`vault/jwks-to-pem.py`). Re-run `vault/02-option-e-jwt.sh` (and `vault/03-option-d.sh` if you run Option D) after
   recreating the cluster, because its signing key changes.
 * Option D uses a JWT mount `jwt-k8s-svc` with `user_claim` = service-account UID instead of
   Kubernetes auth, because Vault cannot call the cluster's TokenReview. The licence effect is the
@@ -149,14 +149,17 @@ scripts/01-create-lab.sh                       # Apple container cluster + Vault
 #   VAULT_TARGET=test-ent scripts/01-create-lab.sh   # see Vault targets
 vault/01-base.sh                               # audit log, client counting (enabled explicitly), KV, policies
 vault/02-option-e-jwt.sh                       # JWT mount, 1 entity per app, 1 role per microservice
-vault/03-option-d.sh                           # Option D mount for the comparison
 
 scripts/02-deploy-apps.sh option-e             # deploy both apps on Option E
 scripts/03-run-tests.sh                        # TC-02..TC-06
 scripts/05-scale-test.sh                       # TC-07: replicas + new microservice add no client
 scripts/04-license-report.sh                   # TC-08 + TC-10 (per app, per microservice usage)
 
-scripts/02-deploy-apps.sh option-d             # switch the same apps to Option D
+# Option D comparison, counted from zero (see RUNBOOK.md steps 5 and 6)
+cp -r report report-option-e
+scripts/02-deploy-apps.sh clean && scripts/reset-vault.sh
+vault/01-base.sh && vault/03-option-d.sh       # Option D mount, 1 entity per microservice
+scripts/02-deploy-apps.sh option-d
 MOUNT=kubernetes scripts/03-run-tests.sh       # same checks on Option D (jwt-k8s-svc on external Vaults)
 scripts/04-license-report.sh                   # TC-09: per-microservice clients
 

@@ -54,8 +54,7 @@ If it fails:
 ```bash
 vault/01-base.sh          # ends with the policy list: 7 policies like payments-payments-api
 vault/02-option-e-jwt.sh  # ends with 7 roles on jwt-k8s (one per microservice)
-vault/03-option-d.sh      # ends with 7 roles on kubernetes
-v auth list               # shows jwt-k8s/ and kubernetes/
+v auth list               # shows jwt-k8s/ (Option D's kubernetes/ mount comes in step 5)
 ```
 
 If it fails:

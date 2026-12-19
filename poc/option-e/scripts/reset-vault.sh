@@ -11,4 +11,4 @@ sleep 5
 kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=300s
 "$ROOT/scripts/forward.sh" vault vault 8200 --stop >/dev/null 2>&1 || true
 "$ROOT/scripts/forward.sh" vault vault 8200
-echo "Vault reset: empty, client counts at zero. Next: vault/01-base.sh, vault/02-option-e-jwt.sh, vault/03-option-d.sh"
+echo "Vault reset: empty, client counts at zero. Next: vault/01-base.sh, then vault/02-option-e-jwt.sh (Option E) or vault/03-option-d.sh (Option D)"

@@ -84,6 +84,5 @@ plus the raw `monthly.json`, `export.jsonl` and `audit.log`.
 ## Clean up
 
 ```bash
-scripts/99-cleanup.sh                                  # apps and Vault config
-platform/apple-container/install-cluster.sh delete     # the whole cluster
+scripts/99-cleanup.sh    # stops the forward and deletes the whole cluster (Vault dev data is in memory)
 ```

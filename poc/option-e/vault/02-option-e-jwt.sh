@@ -4,29 +4,23 @@ set -euo pipefail
 . "$(dirname "$0")/00-env.sh"
 MOUNT=jwt-k8s
 
-vault auth enable -path=$MOUNT jwt || true
-
-# Vault runs in the same cluster, so it can reach the API server's OIDC discovery endpoint.
-# For a central Vault outside the cluster use jwt_validation_pubkeys (see doc, TC-12).
-CA_PEM="$(kubectl -n vault exec vault-0 -- cat /var/run/secrets/kubernetes.io/serviceaccount/ca.crt)"
-ISSUER="$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)"
-# The issuer of kubeadm-based clusters (kind, Apple container) is the in-cluster API URL,
-# https://kubernetes.default.svc.cluster.local, which Vault can resolve from its pod.
-vault write auth/$MOUNT/config \
-  oidc_discovery_url="$ISSUER" \
-  oidc_discovery_ca_pem="$CA_PEM" \
-  bound_issuer="$ISSUER"
-
-ACCESSOR="$(vault auth list -format=json | jq -r ".\"$MOUNT/\".accessor")"
+. "$(dirname "$0")/lib-jwt.sh"
+configure_jwt_mount "$MOUNT"
+ACCESSOR="$(mount_accessor "$MOUNT")"
 
 # Pre-create one entity per application with a readable name and owner metadata,
 # and alias it to the namespace name on this mount. Every microservice login of the
 # app then lands on this entity, so Vault counts ONE client per application.
 for app in $(cut -d' ' -f1 "$APPS_FILE" | sort -u); do
-  ENTITY_ID="$(vault write -format=json identity/entity name="app-$app" \
-      metadata=app="$app" metadata=owner="team-$app" metadata=model=option-e | jq -r '.data.id // empty')"
-  [[ -z "$ENTITY_ID" ]] && ENTITY_ID="$(vault read -format=json identity/entity/name/app-$app | jq -r .data.id)"
-  vault write identity/entity-alias name="$app" canonical_id="$ENTITY_ID" mount_accessor="$ACCESSOR" >/dev/null || true
+  if [ "${DRY_RUN:-0}" = 1 ]; then
+    vault write identity/entity name="app-$app" metadata=app="$app" metadata=owner="team-$app" metadata=model=option-e
+    ENTITY_ID="<id-of-entity-app-$app>"
+  else
+    ENTITY_ID="$(vault write -format=json identity/entity name="app-$app" \
+        metadata=app="$app" metadata=owner="team-$app" metadata=model=option-e | jq -r '.data.id // empty')"
+    [[ -n "$ENTITY_ID" ]] || ENTITY_ID="$(vault read -format=json "identity/entity/name/app-$app" | jq -r .data.id)"
+  fi
+  vault write identity/entity-alias name="$app" canonical_id="$ENTITY_ID" mount_accessor="$ACCESSOR" || true
   echo "entity app-$app -> $ENTITY_ID (alias '$app' on $MOUNT)"
 done
 

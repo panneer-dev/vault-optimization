@@ -1,0 +1,49 @@
+# Option D (comparison): JWT keyed by service-account UID. Each service account becomes its OWN Vault entity.
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-api
+  namespace: orders
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: orders-api
+    serviceAccount: orders-api
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-inventory
+  namespace: orders
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: orders-inventory
+    serviceAccount: orders-inventory
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-redis
+  namespace: orders
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: orders-redis
+    serviceAccount: orders-redis
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---

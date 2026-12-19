@@ -12,7 +12,8 @@ START="$(date -u +%Y-%m-01T00:00:00Z)"
 END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 echo "=== A. Billable clients this month, by auth mount (activity/monthly) ==="
-if ! vault read -format=json sys/internal/counters/activity/monthly > "$OUT/monthly.json" 2>"$OUT/monthly.err"; then
+# Counters live in the root namespace; the export filters by namespace when one is sent.
+if ! env -u VAULT_NAMESPACE vault read -format=json sys/internal/counters/activity/monthly > "$OUT/monthly.json" 2>"$OUT/monthly.err"; then
   echo "activity/monthly not available: $(cat "$OUT/monthly.err")"; echo '{"data":{}}' > "$OUT/monthly.json"
 fi
 jq -r '
@@ -24,19 +25,20 @@ jq -r '
 
 echo
 echo "=== B. Client records this month (activity/export, may lag ~20 min) ==="
-curl -sf -H "X-Vault-Token: $VAULT_TOKEN" \
+curl -sf ${VAULT_CACERT:+--cacert "$VAULT_CACERT"} -H "X-Vault-Token: ${VAULT_TOKEN:-$(cat ~/.vault-token)}" \
+  ${VAULT_NAMESPACE:+-H "X-Vault-Namespace: $VAULT_NAMESPACE"} \
   "$VAULT_ADDR/v1/sys/internal/counters/activity/export?start_time=$START&end_time=$END&format=json" \
   > "$OUT/export.jsonl" || : > "$OUT/export.jsonl"
 
 # Community fallback: if the export returned nothing for the current month, build the same
 # records from the identity store. Each entity with an alias on a POC auth mount is one client
 # once it has logged in this month (VSO logs in every few minutes, so all of them have).
-if ! jq -e -s 'map(select(.mount_type=="jwt" or .mount_type=="kubernetes")) | length > 0' "$OUT/export.jsonl" >/dev/null 2>&1; then
+if ! jq -e -s 'map(select(.mount_path | test("jwt-k8s|kubernetes"))) | length > 0' "$OUT/export.jsonl" >/dev/null 2>&1; then
   echo "(export empty for this month, as on Vault Community; using the identity store instead)"
   : > "$OUT/export.jsonl"
   for id in $(vault list -format=json identity/entity/id 2>/dev/null | jq -r '.[]'); do
     vault read -format=json "identity/entity/id/$id" | jq -c '
-      .data as $e | $e.aliases[]? | select(.mount_type=="jwt" or .mount_type=="kubernetes") |
+      .data as $e | $e.aliases[]? | select(.mount_path | test("jwt-k8s|kubernetes")) |
       { client_id: $e.id, entity_name: $e.name, entity_metadata: ($e.metadata // {}),
         entity_alias_name: .name, entity_alias_metadata: (.metadata // {}),
         mount_type: .mount_type, mount_path: .mount_path }' >> "$OUT/export.jsonl"
@@ -47,19 +49,19 @@ fi
 # carry the service account from Kubernetes-auth alias metadata.
 jq -r -s '
   ["model","mount","client_id","application","microservice"],
-  ( .[] | select(.mount_type=="jwt" or .mount_type=="kubernetes") |
-    [ (if .mount_type=="jwt" then "E per-app" else "D per-microservice" end),
+  ( .[] | select(.mount_path | test("jwt-k8s|kubernetes")) |
+    [ (if (.mount_path | test("jwt-k8s/$")) then "E per-app" else "D per-microservice" end),
       .mount_path, .client_id[0:8],
       ( .entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name ),
-      ( if .mount_type=="jwt" then "(all services of app)" else (.entity_alias_metadata.service_account_name // "?") end ) ] )
+      ( if (.mount_path | test("jwt-k8s/$")) then "(all services of app)" else (.entity_alias_metadata.service_account_name // "?") end ) ] )
   | @tsv' "$OUT/export.jsonl" | tee "$OUT/clients.tsv" | column -t -s $'\t'
 
 echo
 echo "--- Summary: billable clients per application, per model ---"
 jq -r -s '
   ( ["application","option_E_clients","option_D_clients"] | @tsv ),
-  ( [ .[] | select(.mount_type=="jwt" or .mount_type=="kubernetes") |
-      { model: (if .mount_type=="jwt" then "E" else "D" end),
+  ( [ .[] | select(.mount_path | test("jwt-k8s|kubernetes")) |
+      { model: (if (.mount_path | test("jwt-k8s/$")) then "E" else "D" end),
         app: ( .entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name ) } ]
     | group_by(.app)[] |
       [ .[0].app, ([ .[] | select(.model=="E") ] | length), ([ .[] | select(.model=="D") ] | length) ] | @tsv )
@@ -67,7 +69,13 @@ jq -r -s '
 
 echo
 echo "=== C. Option E usage per microservice (audit log; not billable, for chargeback/visibility) ==="
-kubectl -n vault exec vault-0 -- cat /tmp/vault-audit.log > "$OUT/audit.log"
+if [ "$AUDIT_SOURCE" = pod ]; then
+  kubectl -n vault exec vault-0 -- cat /tmp/vault-audit.log > "$OUT/audit.log"
+elif [ -n "${AUDIT_LOG_FILE:-}" ]; then
+  cp "$AUDIT_LOG_FILE" "$OUT/audit.log"
+else
+  echo "(skipped: set AUDIT_LOG_FILE to an audit log extract from the platform team)"; : > "$OUT/audit.log"
+fi
 jq -r -s '
   [ .[] | select(.type=="response" and .auth.metadata.app_namespace != null) |
     { app: .auth.metadata.app_namespace,

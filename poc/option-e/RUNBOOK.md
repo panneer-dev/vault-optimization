@@ -111,6 +111,28 @@ adds the VaultAuth to the three auth files, and creates the secret, policy and r
 application (a new namespace) is different: it needs its own entity, so add its lines to
 `apps/apps.txt`, copy an app folder, and re-run `vault/02-option-e-jwt.sh`. That is one new client.
 
+### A payments microservice in another namespace, same client
+
+`scripts/08-cross-namespace.sh` deploys `payments-settlement` in namespace `payments-batch` and shows it
+still counts as the payments client (same entity, monthly clients unchanged).
+
+```bash
+scripts/08-cross-namespace.sh          # PASS lines: same entity as payments-api, clients unchanged
+scripts/08-cross-namespace.sh clean    # remove it again
+```
+
+How: on `jwt-k8s` the alias is the namespace, so a login from `payments-batch` would create a new entity
+(a new client). An entity can hold only one alias per auth mount, and `app-payments` already has
+`payments` on `jwt-k8s`. So the script mounts a second JWT auth, `jwt-k8s-xns` (same cluster keys),
+gives `app-payments` a second alias there named `payments-batch`, and puts the `payments-settlement`
+role on that mount. Vault counts an entity's aliases as one client whatever mount they use.
+
+Trade-offs: each extra namespace of the same app needs its own mount (one alias per mount per
+entity), and the platform must record which namespaces belong to which app. Alternative without a
+new mount: a role on `jwt-k8s` with `user_claim = /kubernetes.io/serviceaccount/name` and a service
+account named `payments` in the other namespace would hit alias `payments`, but then every service
+in that namespace shares one service account, so per-microservice identity there is lost.
+
 ## Optional: CSI mounts and rotating database passwords (Option E)
 
 Run after step 4, before cleaning up Option E.

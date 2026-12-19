@@ -1,0 +1,75 @@
+# Cross-namespace example: payments-settlement belongs to the PAYMENTS application but runs in its
+# own namespace, payments-batch. It still counts as the payments client (entity app-payments):
+# its role lives on a second JWT mount, jwt-k8s-xns, where app-payments has a second alias named
+# "payments-batch" (an entity can hold one alias per mount). See scripts/08-cross-namespace.sh.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: payments-batch
+  labels: {app.kubernetes.io/part-of: payments}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-settlement
+  namespace: payments-batch
+  labels: {poc.model: option-e}
+spec:
+  method: jwt
+  mount: jwt-k8s-xns             # second mount: alias "payments-batch" -> entity app-payments
+  jwt:
+    role: payments-settlement
+    serviceAccount: payments-settlement
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payments-settlement
+  namespace: payments-batch
+  labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-settlement}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: payments-settlement
+  namespace: payments-batch
+spec:
+  vaultAuthRef: payments-settlement            # per-microservice VaultAuth -> per-microservice Vault role
+  mount: kv
+  type: kv-v2
+  path: poc/payments/payments-settlement          # kv/<env>/<app>/<service> convention
+  refreshAfter: 30s
+  hmacSecretData: true
+  destination:
+    name: payments-settlement-secrets
+    create: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: payments-settlement
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-settlement
+  namespace: payments-batch
+  labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-settlement}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: payments-settlement}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-settlement}
+    spec:
+      serviceAccountName: payments-settlement
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent   # imported from the Mac; never pulled in the node
+          # Stand-in for the real microservice: prints which secret version it sees.
+          command: ["sh", "-c", "while true; do echo \"$(date -u +%FT%TZ) payments-settlement db_user=$DB_USER version=$SECRET_VERSION\"; sleep 30; done"]
+          envFrom:
+            - secretRef:
+                name: payments-settlement-secrets
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}

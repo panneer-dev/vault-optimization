@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODEL="${1:-option-e}"
 case "$MODEL" in
   clean)
-    for ns in payments orders db; do kubectl delete namespace "$ns" --ignore-not-found --wait=true; done
+    for ns in payments orders db payments-batch; do kubectl delete namespace "$ns" --ignore-not-found --wait=true; done
     echo "Apps removed (Vault configuration kept)."; exit 0 ;;
   option-e|option-d) ;;
   *) echo "Usage: $0 option-e | option-d | clean" >&2; exit 1 ;;

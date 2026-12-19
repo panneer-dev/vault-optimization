@@ -1,0 +1,23 @@
+# tigera-operator chart values: Calico with VXLAN encapsulation, BGP off.
+# Same settings as the local dev project (vks-mac-localdev, release 1.34-r1).
+# ${POD_CIDR} is filled in by install-cluster.sh from the cluster's kubeadm podSubnet.
+installation:
+  enabled: true
+  cni:
+    type: Calico
+  calicoNetwork:
+    bgp: Disabled
+    linuxDataplane: Iptables
+    ipPools:
+      - name: default-ipv4-ippool
+        cidr: ${POD_CIDR}
+        encapsulation: VXLAN
+        natOutgoing: Enabled
+        nodeSelector: all()
+        blockSize: 26
+apiServer:
+  enabled: false
+goldmane:
+  enabled: false
+whisker:
+  enabled: false

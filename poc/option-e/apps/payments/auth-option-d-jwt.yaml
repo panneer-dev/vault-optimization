@@ -1,0 +1,65 @@
+# Option D (comparison): JWT keyed by service-account UID. Each service account becomes its OWN Vault entity.
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-api
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: payments-api
+    serviceAccount: payments-api
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-ledger
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: payments-ledger
+    serviceAccount: payments-ledger
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-fraud
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: payments-fraud
+    serviceAccount: payments-fraud
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-notifier
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: jwt
+  mount: jwt-k8s-svc             # Option D on an external Vault: JWT keyed by service-account UID
+  jwt:
+    role: payments-notifier
+    serviceAccount: payments-notifier
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---

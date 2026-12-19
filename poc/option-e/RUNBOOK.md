@@ -72,11 +72,22 @@ scripts/04-license-report.sh  # report/clients-per-app.tsv: 2 clients (payments,
 
 ## 5. Option D comparison (one client per microservice)
 
+No separate clean-up is needed. `02-deploy-apps.sh option-d` first removes the Option E Secrets and
+VaultStaticSecrets and the scale-test extra (`payments-reports`), keeps the Vault configuration,
+then re-syncs every Secret with the Option D VaultAuth and waits until all 7 exist. If one does
+not sync it prints that resource's events and stops.
+
 ```bash
-scripts/02-deploy-apps.sh option-d
-MOUNT=kubernetes scripts/03-run-tests.sh
-scripts/04-license-report.sh  # 7 clients on the kubernetes mount, one per microservice
+scripts/02-deploy-apps.sh option-d          # ends with "All Secrets synced with option-d"
+k get vaultauth -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,METHOD:.spec.method   # all kubernetes
+k get secret -n payments; k get secret -n orders   # AGE is fresh (seconds), not left over from Option E
+MOUNT=kubernetes scripts/03-run-tests.sh    # TC-04b (entity per app) is skipped for Option D
+scripts/04-license-report.sh                # 7 clients on the kubernetes mount, one per microservice
 ```
+
+The month's activity still holds the 2 Option E clients, so the total is 9 for the month; the report
+splits clients by auth mount (jwt-k8s = Option E, kubernetes = Option D). To compare from zero,
+start over with `scripts/99-cleanup.sh` and run Option D first.
 
 Reports are in `./report/`: `clients.tsv`, `clients-per-app.tsv`, `usage-per-microservice.tsv`,
 plus the raw `monthly.json`, `export.jsonl` and `audit.log`.

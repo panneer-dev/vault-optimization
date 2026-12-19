@@ -18,6 +18,8 @@ KUBE_NODE="${KUBE_NODE:-$CLUSTER_NAME}"          # control-plane node = Apple co
 NODE_KUBECONFIG=/etc/kubernetes/admin.conf
 HELM_VERSION="${HELM_VERSION:-v3.17.3}"
 export KUBE_ACCESS CLUSTER_NAME KUBE_NODE
+# Node VMs have no internet: helm, charts and images come through the Mac (lib/node-offline.sh).
+. "$(dirname "${BASH_SOURCE[0]}")/node-offline.sh"
 
 if [ "$KUBE_ACCESS" = exec ]; then
   # _node_run <stdin-mode> cmd...: run in the node. stdin is passed only when a "-" argument asks
@@ -64,16 +66,35 @@ if [ "$KUBE_ACCESS" = exec ]; then
     case " $* " in *" - "*|*" -f - "*|*" -i "*) _NEED_STDIN=1 ;; esac
     _node_run "$_NEED_STDIN" env KUBECONFIG="$NODE_KUBECONFIG" kubectl "${args[@]}"
   }
-  _ensure_node_helm() {
-    container exec "$KUBE_NODE" sh -c 'command -v helm >/dev/null' </dev/null 2>&1 && return 0
-    echo "==> Installing helm $HELM_VERSION in node $KUBE_NODE" >&2
-    container exec "$KUBE_NODE" sh -c "set -e; a=\$(uname -m); case \$a in aarch64|arm64) a=arm64;; x86_64) a=amd64;; esac;
-      curl -fsSL https://get.helm.sh/helm-$HELM_VERSION-linux-\$a.tar.gz | tar -xz -C /tmp && mv /tmp/linux-\$a/helm /usr/local/bin/helm" </dev/null
-  }
+  # helm: repo commands run on the Mac; install/upgrade/template pull the chart on the Mac and
+  # install it from the copied .tgz in the node (no egress from the node).
   helm() {
+    case "${1:-}" in
+      repo|pull|search|version) command helm "$@"; return ;;
+    esac
     _ensure_node_helm
-    local args=(); _NEED_STDIN=0
-    while IFS= read -r -d '' x; do args+=("$x"); done < <(_node_args "$@")
-    _node_run "$_NEED_STDIN" env KUBECONFIG="$NODE_KUBECONFIG" HOME=/root helm "${args[@]}"
+    local sub="$1" args=() pos=0 a ver="" i
+    local -a raw=("$@")
+    for ((i=0; i<${#raw[@]}; i++)); do [ "${raw[i]}" = --version ] && ver="${raw[i+1]}"; done
+    case "$sub" in
+      install|upgrade|template)
+        # positional args: [release] chart; skip values of flags that take one
+        for ((i=1; i<${#raw[@]}; i++)); do
+          a="${raw[i]}"
+          case "$a" in
+            -n|--namespace|--version|-f|--values|--set|--set-string|--set-file|--timeout|--kube-context|--context|-o|--output) i=$((i+1)); continue ;;
+            -*) continue ;;
+          esac
+          pos=$((pos+1))
+          if [ "$pos" = 2 ] && [ ! -e "$a" ] && [[ "$a" == */* ]]; then raw[i]="$(chart_to_node "$a" "$ver")" || return 1; local pulled=1; fi
+        done ;;
+    esac
+    if [ "${pulled:-0}" = 1 ]; then   # the version is baked into the downloaded .tgz
+      local kept=(); for ((i=0; i<${#raw[@]}; i++)); do [ "${raw[i]}" = --version ] && { i=$((i+1)); continue; }; kept+=("${raw[i]}"); done
+      raw=("${kept[@]}")
+    fi
+    _NEED_STDIN=0
+    while IFS= read -r -d '' x; do args+=("$x"); done < <(_node_args "${raw[@]}")
+    _node_run 0 env KUBECONFIG="$NODE_KUBECONFIG" HOME=/root helm "${args[@]}"
   }
 fi

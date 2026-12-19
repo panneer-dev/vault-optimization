@@ -21,6 +21,7 @@ case "$RUNTIME" in
   *) echo "RUNTIME must be apple or kind" >&2; exit 1 ;;
 esac
 
+relay_start; trap relay_stop EXIT   # Vault and VSO images come through the Mac if a node cannot pull them
 kubectl apply -f "$ROOT/platform/oidc-discovery-rbac.yaml"
 helm repo add hashicorp https://helm.releases.hashicorp.com >/dev/null 2>&1 || true
 helm repo update hashicorp

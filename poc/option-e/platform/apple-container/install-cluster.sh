@@ -9,6 +9,8 @@
 #   install-cluster.sh kernel                 set a node kernel with VXLAN (once per Mac)
 #   install-cluster.sh create                 create the cluster and install Calico
 #   install-cluster.sh tunnel [--stop]        (re)start the container exec tunnel to the API server
+#   install-cluster.sh images [--watch]       pull images that pods are stuck on via the Mac and load them
+#   install-cluster.sh load-image IMG         pull IMG on the Mac and import it into every node
 #   install-cluster.sh delete                 delete the cluster, its context and the tunnel
 #
 # Settings (env): KUBE_ACCESS=exec|tunnel|direct (default exec, see lib/kube-access.sh) CLUSTER_NAME=vso-poc WORKERS=1 NODE_IMAGE=kindest/node:v1.34.11 NODE_CPUS=4
@@ -29,6 +31,7 @@ CALICO_REPO="${CALICO_REPO:-https://docs.tigera.io/calico/charts}"
 CALICO_VERSION="${CALICO_VERSION:-v3.31.6}"
 APPLE_CONTAINER_MIN="${APPLE_CONTAINER_MIN:-1.7.1}"
 API_TUNNEL="${API_TUNNEL:-auto}"
+SHARED_IMAGE_STORE="${SHARED_IMAGE_STORE:-true}"   # nodes pull images through the Mac (no node egress needed)
 TUNNEL_PORT="${TUNNEL_PORT:-7499}"
 RUN_DIR="${RUN_DIR:-$HOME/.vso-poc/run}"
 # Node kernel with VXLAN for Calico: the Kata Containers static kernel the local dev project pins.
@@ -168,7 +171,7 @@ install_calico() {
   perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$HERE/calico-values.yaml" > "$values"
   helm repo add projectcalico "$CALICO_REPO" >/dev/null 2>&1 || true
   helm repo update projectcalico >/dev/null
-  helm --kube-context "$CLUSTER_NAME" upgrade --install calico projectcalico/tigera-operator --version "$CALICO_VERSION" \
+  helm upgrade --install calico projectcalico/tigera-operator --version "$CALICO_VERSION" \
     -n tigera-operator --create-namespace -f "$values" --wait --timeout 10m
   rm -f "$values"
   log "Waiting for nodes to become Ready"
@@ -176,12 +179,13 @@ install_calico() {
 }
 
 cmd_create() {
-  need jq; need curl
-  [ "$KUBE_ACCESS" = exec ] || { need kubectl; need helm; }
+  need jq; need curl; need helm   # helm on the Mac downloads charts; the node has no internet
+  [ "$KUBE_ACCESS" = exec ] || need kubectl
   ensure_system
   if cluster_cmd list 2>/dev/null | awk '{print $1}' | grep -qx "$CLUSTER_NAME"; then die "$CLUSTER_NAME already exists ($0 delete first)"; fi
   local args=(create --name "$CLUSTER_NAME" --node-image "$NODE_IMAGE" --cni NONE --cpus "$NODE_CPUS" --memory "$CP_MEMORY")
   [ "$WORKERS" -gt 0 ] && args+=(--workers "count=$WORKERS,cpus=$NODE_CPUS,memory=$WORKER_MEMORY")
+  [ "$SHARED_IMAGE_STORE" = true ] && args+=(--shared-image-store)
   log "Creating $CLUSTER_NAME ($NODE_IMAGE, $WORKERS worker(s)), CNI none"
   cluster_cmd "${args[@]}"
   if [ "$KUBE_ACCESS" = exec ]; then
@@ -192,9 +196,11 @@ cmd_create() {
     use_context
     wait_api
   fi
+  relay_start; trap relay_stop EXIT   # images pods cannot pull are pulled on the Mac and loaded
   check_kernel
   nic_offload_off
   install_calico
+  relay_stop; trap - EXIT
   k get nodes -o wide
   if [ "$KUBE_ACCESS" = exec ]; then
     log "Cluster $CLUSTER_NAME is ready. kubectl runs inside the node: container exec $CLUSTER_NAME kubectl ... (or source vault/00-env.sh for the wrapper)"
@@ -222,5 +228,7 @@ case "${1:-}" in
   create) cmd_create ;;
   tunnel) shift; cmd_tunnel "$@" ;;
   delete) cmd_delete ;;
-  *) sed -n '2,18p' "$0"; exit 1 ;;
+  images) if [ "${2:-}" = --watch ]; then while :; do image_relay_once; sleep 15; done; else image_relay_once; fi ;;
+  load-image) [ -n "${2:-}" ] || die "Usage: $0 load-image IMAGE"; load_image "$2" ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
 esac

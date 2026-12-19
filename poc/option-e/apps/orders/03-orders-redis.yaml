@@ -1,0 +1,61 @@
+# orders-redis: one ServiceAccount, one VaultStaticSecret, one Deployment.
+# The VaultAuth for this service lives in auth-option-e.yaml / auth-option-d.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: orders-redis
+  namespace: orders
+  labels: {app.kubernetes.io/part-of: orders, app.kubernetes.io/name: orders-redis}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: orders-redis
+  namespace: orders
+spec:
+  vaultAuthRef: orders-redis            # per-microservice VaultAuth -> per-microservice Vault role
+  mount: kv
+  type: kv-v2
+  path: poc/orders/orders-redis          # kv/<env>/<app>/<service> convention
+  refreshAfter: 30s
+  hmacSecretData: true
+  destination:
+    name: orders-redis-secrets
+    create: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: orders-redis
+---
+# Vendor product example: stock Redis image, configured only from a plain Kubernetes Secret.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-redis
+  namespace: orders
+  labels: {app.kubernetes.io/part-of: orders, app.kubernetes.io/name: orders-redis}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: orders-redis}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: orders, app.kubernetes.io/name: orders-redis}
+    spec:
+      serviceAccountName: orders-redis
+      containers:
+        - name: redis
+          image: redis:7.4
+          command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: orders-redis-secrets, key: password}}
+          ports: [{containerPort: 6379}]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-redis
+  namespace: orders
+spec:
+  selector: {app.kubernetes.io/name: orders-redis}
+  ports: [{port: 6379, targetPort: 6379}]

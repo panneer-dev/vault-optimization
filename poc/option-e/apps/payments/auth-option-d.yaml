@@ -1,0 +1,65 @@
+# Option D (comparison): Kubernetes auth. Each service account becomes its OWN Vault entity.
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-api
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: payments-api
+    serviceAccount: payments-api
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-ledger
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: payments-ledger
+    serviceAccount: payments-ledger
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-fraud
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: payments-fraud
+    serviceAccount: payments-fraud
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-notifier
+  namespace: payments
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: payments-notifier
+    serviceAccount: payments-notifier
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---

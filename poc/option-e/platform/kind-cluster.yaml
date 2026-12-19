@@ -1,0 +1,8 @@
+# kind cluster for the POC. Kubernetes service-account issuer defaults to
+# https://kubernetes.default.svc.cluster.local, which Vault's JWT mount trusts.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: vso-poc
+nodes:
+  - role: control-plane
+  - role: worker

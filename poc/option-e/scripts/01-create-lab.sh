@@ -6,7 +6,7 @@
 #   VAULT_TARGET=local-ent:           Vault Enterprise in the cluster, needs VAULT_LICENSE
 #   VAULT_TARGET=test-ent | external-ent: no Vault in the cluster; VSO points at that Vault
 #   (profiles: config/targets/*.env)
-# Needs: jq, vault CLI, socat, Apple container (apple); kubectl + helm on the Mac only for KUBE_ACCESS=tunnel|direct or kind.
+# Needs: jq, helm, socat, vault CLI (brew tap hashicorp/tap && brew install hashicorp/tap/vault; optional for a local Vault), Apple container (apple); kubectl + helm on the Mac only for KUBE_ACCESS=tunnel|direct or kind.
 #   KUBE_ACCESS=exec (default): kubectl/helm run inside the node via container exec (lib/kube-access.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

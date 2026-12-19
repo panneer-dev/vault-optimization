@@ -1,0 +1,19 @@
+# Vault Enterprise in dev mode (in-memory, root token "root"). POC only, never production.
+# Create the licence secret first:
+#   kubectl -n vault create secret generic vault-ent-license --from-literal=license="$VAULT_LICENSE"
+server:
+  image:
+    repository: hashicorp/vault-enterprise
+    tag: "1.21.1-ent"          # match the Enterprise version you run in production (check Docker Hub tags)
+  enterpriseLicense:
+    secretName: vault-ent-license
+    secretKey: license
+  dev:
+    enabled: true
+    devRootToken: root
+  authDelegator:
+    enabled: true              # lets Vault call TokenReview for Option D (Kubernetes auth)
+injector:
+  enabled: false               # the POC does not use the agent injector
+ui:
+  enabled: true

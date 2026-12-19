@@ -10,8 +10,10 @@ vault auth enable -path=$MOUNT jwt || true
 # For a central Vault outside the cluster use jwt_validation_pubkeys (see doc, TC-12).
 CA_PEM="$(kubectl -n vault exec vault-0 -- cat /var/run/secrets/kubernetes.io/serviceaccount/ca.crt)"
 ISSUER="$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)"
+# The issuer of kubeadm-based clusters (kind, Apple container) is the in-cluster API URL,
+# https://kubernetes.default.svc.cluster.local, which Vault can resolve from its pod.
 vault write auth/$MOUNT/config \
-  oidc_discovery_url="https://kubernetes.default.svc.cluster.local" \
+  oidc_discovery_url="$ISSUER" \
   oidc_discovery_ca_pem="$CA_PEM" \
   bound_issuer="$ISSUER"
 

@@ -15,24 +15,43 @@ Expected licence result: Option E = 2 clients, Option D = 7 clients.
 ## Layout
 
 ```
-platform/   kind cluster, OIDC discovery RBAC, Vault and VSO helm values
-vault/      Vault setup: base (audit, counters, KV, policies), Option E (JWT), Option D (Kubernetes auth)
-apps/       per-app manifests: ServiceAccount + VaultStaticSecret + Deployment per microservice,
-            plus auth-option-e.yaml / auth-option-d.yaml (one VaultAuth per microservice)
-scripts/    create lab, deploy apps, automated tests, scale test, licence report, cleanup
+platform/apple-container/  laptop cluster on Apple container + Calico, container exec API tunnel
+platform/kind/             alternative kind cluster
+platform/                  OIDC discovery RBAC, Vault (Community default, Enterprise optional) and VSO helm values
+vault/                     Vault setup: base (audit, counters, KV, policies), Option E (JWT), Option D (Kubernetes auth)
+apps/                      per-app manifests: ServiceAccount + VaultStaticSecret + Deployment per microservice,
+                           plus auth-option-e.yaml / auth-option-d.yaml (one VaultAuth per microservice)
+scripts/                   create lab, deploy apps, automated tests, scale test, licence report, cleanup
+```
+
+## Laptop cluster: Apple container + Calico
+
+`platform/apple-container/install-cluster.sh` follows the local dev project (vks-mac-localdev,
+`vksctl localcluster`): Apple container's own cluster command (kubeadm on `kindest/node`, one VM
+per node) created with `--cni NONE`, then Calico from the tigera-operator chart with VXLAN and BGP
+off. When a VPN owns the route to the node VMs, kubectl goes through a socat listener on
+`127.0.0.1:7499` that runs `container exec` into the control-plane node and pipes to the API
+server on 6443.
+
+```bash
+brew install socat helm kubectl jq vault          # plus Apple container >= 1.7.1 (macOS 26 for workers)
+platform/apple-container/install-cluster.sh kernel   # once per Mac: node kernel with VXLAN for Calico
+platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico
+platform/apple-container/install-cluster.sh tunnel   # after sleep/restart if kubectl hangs
+API_TUNNEL=always platform/apple-container/install-cluster.sh create   # force the tunnel from the start
 ```
 
 ## Run it
 
-Prerequisites: docker, kind, kubectl, helm, jq, vault CLI, openssl, and a Vault Enterprise
-trial or non-production licence in `VAULT_LICENSE`. Do not run against a production Vault:
-POC clients count toward that Vault's licence.
+Vault Community (OSS) in dev mode is the default; no licence is needed. Do not run against a
+production Vault: POC clients count toward that Vault's licence.
 
 ```bash
-export VAULT_LICENSE=...                       # Enterprise trial / non-prod licence
-scripts/01-create-lab.sh                       # kind + Vault Enterprise (dev mode) + VSO
+scripts/01-create-lab.sh                       # Apple container cluster + Vault CE (dev) + VSO
+#   RUNTIME=kind scripts/01-create-lab.sh       # kind instead of Apple container
+#   VAULT_EDITION=ent VAULT_LICENSE=... scripts/01-create-lab.sh   # Vault Enterprise instead of CE
 kubectl -n vault port-forward svc/vault 8200:8200 &   # keep running
-vault/01-base.sh                               # audit log, client counting, KV, seed secrets, policies
+vault/01-base.sh                               # audit log, client counting (enabled explicitly), KV, policies
 vault/02-option-e-jwt.sh                       # JWT mount, 1 entity per app, 1 role per microservice
 vault/03-option-d-kubernetes.sh                # Kubernetes auth mount for the comparison
 
@@ -50,6 +69,17 @@ scripts/99-cleanup.sh
 
 Reports land in `./report/` (`clients.tsv`, `clients-per-app.tsv`, `usage-per-microservice.tsv`,
 raw `monthly.json`, `export.jsonl`, `audit.log`).
+
+### Vault Community differences
+
+* Client counting is off by default on Community; `vault/01-base.sh` turns it on.
+* Community counts clients with the same entity rules as Enterprise, but has no licence or
+  billing period, so the numbers show how Enterprise would count, not a bill.
+* `activity/monthly` gives the current month. The historical `activity` endpoint excludes the
+  current month on Community, so the report does not use it.
+* If `activity/export` returns nothing for the current month, the report builds the per-client
+  records from the identity store (entities with an alias on `jwt-k8s` or `kubernetes`).
+* TC-13 (replicated pair) needs Enterprise performance replication; it cannot run on Community.
 
 ## How the identity model works
 

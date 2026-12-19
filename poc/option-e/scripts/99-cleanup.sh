@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 # Removes the whole lab. Vault dev mode is in-memory, so all POC data goes with it.
-kind delete cluster --name vso-poc
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export CLUSTER_NAME="${CLUSTER_NAME:-vso-poc}"
+case "${RUNTIME:-apple}" in
+  apple) "$ROOT/platform/apple-container/install-cluster.sh" delete ;;
+  kind)  kind delete cluster --name "$CLUSTER_NAME" ;;
+esac

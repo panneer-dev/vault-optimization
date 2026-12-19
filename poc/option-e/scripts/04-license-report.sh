@@ -12,7 +12,9 @@ START="$(date -u +%Y-%m-01T00:00:00Z)"
 END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 echo "=== A. Billable clients this month, by auth mount (activity/monthly) ==="
-vault read -format=json sys/internal/counters/activity/monthly > "$OUT/monthly.json"
+if ! vault read -format=json sys/internal/counters/activity/monthly > "$OUT/monthly.json" 2>"$OUT/monthly.err"; then
+  echo "activity/monthly not available: $(cat "$OUT/monthly.err")"; echo '{"data":{}}' > "$OUT/monthly.json"
+fi
 jq -r '
   ["mount_path","entity_clients","non_entity_clients","total_clients"],
   ( .data.by_namespace[]?.mounts[]? |
@@ -24,7 +26,22 @@ echo
 echo "=== B. Client records this month (activity/export, may lag ~20 min) ==="
 curl -sf -H "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/sys/internal/counters/activity/export?start_time=$START&end_time=$END&format=json" \
-  > "$OUT/export.jsonl"
+  > "$OUT/export.jsonl" || : > "$OUT/export.jsonl"
+
+# Community fallback: if the export returned nothing for the current month, build the same
+# records from the identity store. Each entity with an alias on a POC auth mount is one client
+# once it has logged in this month (VSO logs in every few minutes, so all of them have).
+if ! jq -e -s 'map(select(.mount_type=="jwt" or .mount_type=="kubernetes")) | length > 0' "$OUT/export.jsonl" >/dev/null 2>&1; then
+  echo "(export empty for this month, as on Vault Community; using the identity store instead)"
+  : > "$OUT/export.jsonl"
+  for id in $(vault list -format=json identity/entity/id 2>/dev/null | jq -r '.[]'); do
+    vault read -format=json "identity/entity/id/$id" | jq -c '
+      .data as $e | $e.aliases[]? | select(.mount_type=="jwt" or .mount_type=="kubernetes") |
+      { client_id: $e.id, entity_name: $e.name, entity_metadata: ($e.metadata // {}),
+        entity_alias_name: .name, entity_alias_metadata: (.metadata // {}),
+        mount_type: .mount_type, mount_path: .mount_path }' >> "$OUT/export.jsonl"
+  done
+fi
 
 # One row per billable client. Option E rows carry the app entity name; Option D rows
 # carry the service account from Kubernetes-auth alias metadata.

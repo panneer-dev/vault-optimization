@@ -1,0 +1,52 @@
+# Option E: JWT auth. All services of this app map to ONE Vault entity (alias = namespace).
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-api
+  namespace: orders
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: orders-api                  # one Vault role per microservice
+    serviceAccount: orders-api
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-inventory
+  namespace: orders
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: orders-inventory                  # one Vault role per microservice
+    serviceAccount: orders-inventory
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-redis
+  namespace: orders
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: orders-redis                  # one Vault role per microservice
+    serviceAccount: orders-redis
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---

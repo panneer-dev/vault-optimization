@@ -1,0 +1,69 @@
+# Option E: JWT auth. All services of this app map to ONE Vault entity (alias = namespace).
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-api
+  namespace: payments
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: payments-api                  # one Vault role per microservice
+    serviceAccount: payments-api
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-ledger
+  namespace: payments
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: payments-ledger                  # one Vault role per microservice
+    serviceAccount: payments-ledger
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-fraud
+  namespace: payments
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: payments-fraud                  # one Vault role per microservice
+    serviceAccount: payments-fraud
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: payments-notifier
+  namespace: payments
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: payments-notifier                  # one Vault role per microservice
+    serviceAccount: payments-notifier
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---

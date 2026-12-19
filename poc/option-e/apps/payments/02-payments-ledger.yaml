@@ -1,0 +1,51 @@
+# payments-ledger: one ServiceAccount, one VaultStaticSecret, one Deployment.
+# The VaultAuth for this service lives in auth-option-e.yaml / auth-option-d.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payments-ledger
+  namespace: payments
+  labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: payments-ledger
+  namespace: payments
+spec:
+  vaultAuthRef: payments-ledger            # per-microservice VaultAuth -> per-microservice Vault role
+  mount: kv
+  type: kv-v2
+  path: poc/payments/payments-ledger          # kv/<env>/<app>/<service> convention
+  refreshAfter: 30s
+  hmacSecretData: true
+  destination:
+    name: payments-ledger-secrets
+    create: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: payments-ledger
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-ledger
+  namespace: payments
+  labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: payments-ledger}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: payments, app.kubernetes.io/name: payments-ledger}
+    spec:
+      serviceAccountName: payments-ledger
+      containers:
+        - name: app
+          image: busybox:1.36
+          # Stand-in for the real microservice: prints which secret version it sees.
+          command: ["sh", "-c", "while true; do echo \"$(date -u +%FT%TZ) payments-ledger db_user=$DB_USER version=$SECRET_VERSION\"; sleep 30; done"]
+          envFrom:
+            - secretRef:
+                name: payments-ledger-secrets
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}

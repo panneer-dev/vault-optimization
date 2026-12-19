@@ -1,0 +1,5 @@
+# Vault Secrets Operator with a cluster-wide default connection to the POC Vault.
+defaultVaultConnection:
+  enabled: true
+  address: http://vault.vault.svc.cluster.local:8200
+  skipTLSVerify: false

@@ -1,0 +1,49 @@
+# Option D (comparison): Kubernetes auth. Each service account becomes its OWN Vault entity.
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-api
+  namespace: orders
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: orders-api
+    serviceAccount: orders-api
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-inventory
+  namespace: orders
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: orders-inventory
+    serviceAccount: orders-inventory
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: orders-redis
+  namespace: orders
+  labels: {poc.model: option-d}
+spec:
+  method: kubernetes
+  mount: kubernetes              # Option D: Kubernetes auth, one entity per service account
+  kubernetes:
+    role: orders-redis
+    serviceAccount: orders-redis
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---

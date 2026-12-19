@@ -1,0 +1,7 @@
+payments payments-api
+payments payments-ledger
+payments payments-fraud
+payments payments-notifier
+orders orders-api
+orders orders-inventory
+orders orders-redis

@@ -14,7 +14,7 @@ with_ns() {
   if [ -n "${VAULT_NAMESPACE:-}" ]; then sed "s|^spec:$|spec:\n  namespace: $VAULT_NAMESPACE|" "$1"; else cat "$1"; fi
 }
 
-"$ROOT/scripts/preload-images.sh" apps   # busybox and redis pulled on the Mac, imported into the nodes
+"$ROOT/scripts/preload-images.sh" apps || echo "!! image preload failed; continuing (the image relay loads images pods get stuck on)" >&2   # busybox and redis pulled on the Mac, imported into the nodes
 relay_start; trap relay_stop EXIT       # safety net for anything missed
 for app in payments orders; do
   kubectl apply -f "$ROOT/apps/$app/00-namespace.yaml"

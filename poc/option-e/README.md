@@ -31,16 +31,47 @@ scripts/                   create lab, deploy apps, automated tests, scale test,
 `platform/apple-container/install-cluster.sh` follows the local dev project (vks-mac-localdev,
 `vksctl localcluster`): Apple container's own cluster command (kubeadm on `kindest/node`, one VM
 per node) created with `--cni NONE`, then Calico from the tigera-operator chart with VXLAN and BGP
-off. When a VPN owns the route to the node VMs, kubectl goes through a socat listener on
-`127.0.0.1:7499` that runs `container exec` into the control-plane node and pipes to the API
-server on 6443.
+off.
+
+### Cluster access: everything through `container exec` (`KUBE_ACCESS`)
+
+Direct access to the API server from the Mac is blocked on corporate laptops, so by default
+(`KUBE_ACCESS=exec`, `lib/kube-access.sh`) **kubectl and helm run inside the control-plane node**
+through `container exec`, with the node's `/etc/kubernetes/admin.conf`. The scripts call `kubectl`
+and `helm` as usual; shell functions copy any `-f`/`--values`/`--from-file` file into the node,
+pass stdin only when an argument is `-`, and install helm in the node on first use.
+Source `vault/00-env.sh` to get the same `kubectl`/`helm` in your own shell.
+
+| `KUBE_ACCESS` | kubectl and helm run | Needs |
+| --- | --- | --- |
+| `exec` (default) | inside the node, `container exec vso-poc kubectl ...` | Apple container only |
+| `tunnel` | on the Mac, via socat on 127.0.0.1:7499 that runs `container exec` per connection | kubectl, helm, socat |
+| `direct` | on the Mac, straight to the API server (also forced for `RUNTIME=kind`) | kubectl, helm |
+
+### Port forwards (Vault API and UI)
+
+`kubectl port-forward` needs the API server from the Mac, so with `exec` access
+`scripts/forward.sh` uses the same pattern as the API tunnel, pointed at a Service: socat listens
+on `127.0.0.1:<port>` and per connection runs `container exec` into the node, which connects to
+the Service's ClusterIP (kube-proxy routes it). With `tunnel` or `direct` access it runs
+`kubectl port-forward` in the background, as `vksctl localcluster ui` does.
 
 ```bash
-brew install socat helm kubectl jq vault          # plus Apple container >= 1.7.1 (macOS 26 for workers)
+scripts/forward.sh vault vault 8200          # Vault API + UI: http://127.0.0.1:8200/ui (01-create-lab starts this)
+scripts/forward.sh vault vault 8200 --stop
+scripts/forward.sh --list
+```
+
+Restart forwards after the Mac sleeps. If even a loopback listener is blocked, run the Vault CLI
+in the pod instead: `kubectl -n vault exec -i vault-0 -- vault <command>`.
+
+### Create the cluster
+
+```bash
+brew install socat jq vault                     # plus Apple container >= 1.7.1 (macOS 26 for workers)
 platform/apple-container/install-cluster.sh kernel   # once per Mac: node kernel with VXLAN for Calico
-platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico
-platform/apple-container/install-cluster.sh tunnel   # after sleep/restart if kubectl hangs
-API_TUNNEL=always platform/apple-container/install-cluster.sh create   # force the tunnel from the start
+platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico (kubectl/helm inside the node)
+KUBE_ACCESS=tunnel platform/apple-container/install-cluster.sh create   # alternative: kubectl on the Mac via the tunnel
 ```
 
 ## Vault targets
@@ -78,6 +109,7 @@ platform team's onboarding, then deploy and test as above. On external Vaults:
 * The report reads counters from the root namespace and filters the export to `VAULT_NAMESPACE`.
   The audit log (part C) needs an extract from the platform team in `AUDIT_LOG_FILE`.
 * Pods must reach `VAULT_ADDR_IN_CLUSTER`; check VPN and firewall paths from the node VMs.
+* The vault CLI talks to the external Vault from the Mac; only cluster access goes through `container exec`.
 
 ## Run it
 
@@ -85,10 +117,9 @@ Vault Community (OSS) in dev mode is the default; no licence is needed. Do not r
 production Vault: POC clients count toward that Vault's licence.
 
 ```bash
-scripts/01-create-lab.sh                       # Apple container cluster + Vault CE (dev) + VSO
+scripts/01-create-lab.sh                       # Apple container cluster + Vault CE (dev) + VSO + forward 8200
 #   RUNTIME=kind scripts/01-create-lab.sh       # kind instead of Apple container
 #   VAULT_TARGET=test-ent scripts/01-create-lab.sh   # see Vault targets
-kubectl -n vault port-forward svc/vault 8200:8200 &   # keep running
 vault/01-base.sh                               # audit log, client counting (enabled explicitly), KV, policies
 vault/02-option-e-jwt.sh                       # JWT mount, 1 entity per app, 1 role per microservice
 vault/03-option-d.sh                           # Option D mount for the comparison

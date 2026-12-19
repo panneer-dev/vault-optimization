@@ -3,6 +3,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
+require_vault || exit 1
 MOUNT="${MOUNT:-jwt-k8s}"   # Option D: MOUNT=$OPTION_D_MOUNT (kubernetes or jwt-k8s-svc)
 pass=0; fail=0
 ok()  { echo "PASS  $*"; pass=$((pass+1)); }

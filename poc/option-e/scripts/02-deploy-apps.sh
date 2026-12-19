@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
+require_vault || exit 1
 MODEL="${1:-option-e}"
 AUTH_FILE="auth-$MODEL.yaml"
 [ "$MODEL" = option-d ] && [ "$OPTION_D_METHOD" = jwt ] && AUTH_FILE="auth-option-d-jwt.yaml"

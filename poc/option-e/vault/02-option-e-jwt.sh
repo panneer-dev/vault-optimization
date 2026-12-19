@@ -2,6 +2,7 @@
 # Option E: ONE JWT mount, ONE entity per application (alias = namespace), ONE role per microservice.
 set -euo pipefail
 . "$(dirname "$0")/00-env.sh"
+require_vault || exit 1
 MOUNT=jwt-k8s
 
 . "$(dirname "$0")/lib-jwt.sh"

@@ -138,6 +138,8 @@ platform team's onboarding, then deploy and test as above. On external Vaults:
 
 ## Run it
 
+Step by step, with a check after each step and what to do if it fails: **[RUNBOOK.md](RUNBOOK.md)**.
+
 Vault Community (OSS) in dev mode is the default; no licence is needed. Do not run against a
 production Vault: POC clients count toward that Vault's licence.
 

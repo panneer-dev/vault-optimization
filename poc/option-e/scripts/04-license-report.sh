@@ -7,6 +7,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
+require_vault || exit 1
 OUT="${OUT:-$PWD/report}"; mkdir -p "$OUT"
 START="$(date -u +%Y-%m-01T00:00:00Z)"
 END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

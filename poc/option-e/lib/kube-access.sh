@@ -75,7 +75,8 @@ if [ "$KUBE_ACCESS" = exec ]; then
     _ensure_node_helm
     local sub="$1" args=() pos=0 a ver="" i
     local -a raw=("$@")
-    for ((i=0; i<${#raw[@]}; i++)); do [ "${raw[i]}" = --version ] && ver="${raw[i+1]}"; done
+    # (if, not `[ ] && x`: on macOS bash 3.2 a loop ending in a false && list trips set -e and exits silently)
+    for ((i=0; i<${#raw[@]}; i++)); do if [ "${raw[i]}" = --version ]; then ver="${raw[i+1]}"; fi; done
     case "$sub" in
       install|upgrade|template)
         # positional args: [release] chart; skip values of flags that take one

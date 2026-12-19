@@ -1,6 +1,8 @@
 # Source this file:  . vault/00-env.sh   (then kubectl/helm in your shell go through container exec too)
 # Picks the Vault target profile: VAULT_TARGET=local-oss (default) | local-ent | test-ent | external-ent
 # Profiles live in config/targets/<name>.env. Variables already set in your shell win over the profile.
+# Never fail silently: name the command and line that stopped a script.
+trap 'echo "xx stopped (exit $?) at ${BASH_SOURCE[0]:-}:${LINENO}: ${BASH_COMMAND}" >&2' ERR
 export POC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 # kubectl/helm access to the cluster (KUBE_ACCESS=exec by default: run inside the node).
 . "$POC_ROOT/lib/kube-access.sh"
@@ -60,3 +62,21 @@ if [ "$MANAGE_VAULT_CONFIG" = false ] || [ "${DRY_RUN:-0}" = 1 ]; then
   export -f vault 2>/dev/null || true
 fi
 unset _k _v _profile
+
+# require_vault: stop early, with the next step to run, when the POC Vault is not reachable.
+require_vault() {
+  if [ "$VAULT_MODE" = local ]; then
+    kubectl -n vault get pod vault-0 >/dev/null 2>&1 || {
+      echo "Vault is not installed in the cluster (no pod vault-0 in namespace vault). Run scripts/01-create-lab.sh first." >&2
+      return 1; }
+    kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=120s >/dev/null 2>&1 || {
+      echo "Pod vault-0 is not Ready. Check: kubectl -n vault describe pod vault-0" >&2; return 1; }
+  fi
+  vault status >/dev/null 2>&1 || {
+    if [ "$VAULT_CLI" = mac ]; then
+      echo "Vault does not answer at $VAULT_ADDR. Restart the forward: scripts/forward.sh vault vault 8200" >&2
+    else
+      echo "Vault does not answer (vault status failed)." >&2
+    fi
+    return 1; }
+}

@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
+require_vault || exit 1
 before="$(vault read -format=json sys/internal/counters/activity/monthly | jq '.data.clients')"
 
 kubectl -n payments scale deploy/payments-api --replicas=5

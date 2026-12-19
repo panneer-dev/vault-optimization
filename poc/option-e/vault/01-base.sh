@@ -2,6 +2,7 @@
 # Base Vault setup: audit log, client counting, KV v2, seed secrets, per-microservice policies.
 set -euo pipefail
 . "$(dirname "$0")/00-env.sh"
+require_vault || exit 1
 
 # 1. Audit log (gives per-microservice usage under Option E). File lives inside the vault-0 pod.
 vault audit enable file file_path=/tmp/vault-audit.log || true

@@ -5,6 +5,7 @@
 #     user_claim = service-account UID. Same licence effect: one client per microservice.
 set -euo pipefail
 . "$(dirname "$0")/00-env.sh"
+require_vault || exit 1
 MOUNT="$OPTION_D_MOUNT"
 
 if [ "$OPTION_D_METHOD" = kubernetes ]; then

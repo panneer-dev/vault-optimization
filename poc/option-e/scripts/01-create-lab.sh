@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the POC cluster, installs Vault (dev mode) and VSO.
+# Creates the POC cluster (or reuses an existing one), installs Vault (dev mode) and VSO.
 #   RUNTIME=apple (default): Apple container cluster with Calico, see platform/apple-container/
 #   RUNTIME=kind:            kind cluster with its default CNI
 #   VAULT_TARGET=local-oss (default): Vault Community in the cluster, no licence needed
@@ -15,7 +15,9 @@ export RUNTIME="${RUNTIME:-apple}"
 export CLUSTER_NAME="${CLUSTER_NAME:-vso-poc}"
 
 case "$RUNTIME" in
-  apple) "$ROOT/platform/apple-container/install-cluster.sh" create ;;
+  apple) if container exec "$CLUSTER_NAME" true </dev/null >/dev/null 2>&1; then
+           echo "Cluster $CLUSTER_NAME already exists: reusing it (install-cluster.sh delete to start over)"
+         else "$ROOT/platform/apple-container/install-cluster.sh" create; fi ;;
   kind)  kind create cluster --config "$ROOT/platform/kind/kind-cluster.yaml"
          kubectl config use-context "kind-$CLUSTER_NAME" ;;
   *) echo "RUNTIME must be apple or kind" >&2; exit 1 ;;

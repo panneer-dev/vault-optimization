@@ -142,6 +142,7 @@ Step by step, with a check after each step and what to do if it fails: **[RUNBOO
 It also covers adding a microservice (`scripts/add-microservice.sh`) and the optional CSI mount and
 dynamic / rotating database password examples (`scripts/06-csi-dynamic.sh`, `scripts/07-csi-dynamic-tests.sh`).
 It also shows the same 2 application clients across dev, qa, uat and perf (`scripts/09-multi-env.sh`).
+It also shows the same 2 clients across a second cluster on the same Vault (`scripts/10-second-cluster.sh`).
 
 Vault Community (OSS) in dev mode is the default; no licence is needed. Do not run against a
 production Vault: POC clients count toward that Vault's licence.

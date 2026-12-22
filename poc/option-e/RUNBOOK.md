@@ -186,6 +186,48 @@ How it maps:
   result. This only holds within one Vault: separate prod and non-prod Vaults count their clients separately.
 * Remove it with `scripts/09-multi-env.sh clean` (also part of step 5).
 
+## Optional: a second cluster on the same Vault (Option E)
+
+Run after step 4. A second Apple container cluster (`vso-poc-2`, control plane only, about 4 GB more memory)
+runs `payments-api` and `orders-api` in the same namespace names. Both clusters use the first cluster's
+Vault, and Vault still counts **2 clients**, one per application.
+
+```bash
+scripts/10-second-cluster.sh check     # first: can another VM reach Vault with your VPN on? (no cluster 2 needed)
+scripts/10-second-cluster.sh create    # cluster 2 with Calico, VSO pointed at http://<cluster-1 node>:30820
+scripts/10-second-cluster.sh test      # Vault mount jwt-k8s-c2, aliases, roles, deploy, checks
+scripts/04-license-report.sh           # jwt-k8s and jwt-k8s-c2 rows share each app's client_id
+container exec vso-poc-2 kubectl get vaultstaticsecret,secret -n payments
+```
+
+How it maps:
+
+| Piece | Cluster 1 | Cluster 2 |
+|---|---|---|
+| JWT mount | `jwt-k8s` (OIDC discovery) | `jwt-k8s-c2` (cluster 2's public keys uploaded) |
+| Alias on `app-payments` | `payments` | `payments` |
+| Role `payments-api` | bound to namespace `payments` + SA | same binding, on `jwt-k8s-c2` |
+| Policy and secret | `payments-payments-api`, `kv/poc/payments/payments-api` | the same |
+
+The checks: secrets sync in cluster 2, every login from either cluster lands on its app entity, and a
+cluster 2 token is refused on cluster 1's mount. One KV update reaches both clusters, and the number of
+Option E client entities does not change.
+
+**VPN.** Cluster 2 reaches Vault VM to VM over Apple container's network, through a NodePort
+(`vault-nodeport`, 30820) on cluster 1's node address. Run `check` first, with the VPN on as you normally
+work. If it fails, run it once with the VPN off. If it passes only then, the VPN client blocks VM-to-VM traffic.
+You can still run `create` and `test`: `create` skips VSO in cluster 2, and `test` runs **identity-only**.
+Vault never has to reach cluster 2, because its keys are uploaded. So the script takes cluster 2's
+service-account tokens, logs in from the Mac, and checks the entity and the client count. Only the
+secret sync in cluster 2 is skipped. Apple container also needs macOS 26 for one VM to reach another.
+
+Notes:
+* After `scripts/reset-vault.sh`, run `scripts/10-second-cluster.sh test` again, which recreates the mount, and
+  restart VSO in cluster 2: `container exec vso-poc-2 kubectl -n vault-secrets-operator-system rollout restart deploy`.
+* If cluster 2 is recreated, run `test` again, because its signing keys change.
+* Remove it with `scripts/10-second-cluster.sh delete` (Vault mount, NodePort and cluster 2), or `clean` to keep the cluster.
+* With `test-ent` / `external-ent`, cluster 2's VSO uses `VAULT_ADDR_IN_CLUSTER`, like cluster 1, and no NodePort is created.
+
 ## 5. Clean up Option E
 
 Option D gets its own clean count: remove the apps, reset Vault, and configure it again.
@@ -194,6 +236,7 @@ Option D gets its own clean count: remove the apps, reset Vault, and configure i
 cp -r report report-option-e       # keep the Option E report; report/ is overwritten by the next run
 scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets, scale-test payments-reports, Postgres
 scripts/09-multi-env.sh clean      # only if you ran the dev/qa/uat/perf example
+scripts/10-second-cluster.sh clean # only if you ran the second-cluster example (delete also removes cluster 2)
 scripts/reset-vault.sh             # empty Vault, client counts at zero
 vault/01-base.sh
 vault/03-option-d.sh               # Option D only needs the base policies and the kubernetes mount

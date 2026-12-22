@@ -64,7 +64,9 @@ _vault_cli() {
     kubectl -n vault exec vault-0 -- env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="${VAULT_TOKEN:-}" ${ns_env[@]+"${ns_env[@]}"} vault "$@" </dev/null
   fi
 }
-if command -v vault >/dev/null 2>&1; then
+# type -P finds only a real binary: a script started from another one inherits the exported vault()
+# function below, and must not mistake it for the Mac CLI.
+if type -P vault >/dev/null 2>&1; then
   export VAULT_CLI=mac
 elif [ "$VAULT_MODE" = local ]; then
   export VAULT_CLI=pod
@@ -102,7 +104,9 @@ require_vault() {
     kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=120s >/dev/null 2>&1 || {
       echo "Pod vault-0 is not Ready. Check: kubectl -n vault describe pod vault-0" >&2; return 1; }
   fi
-  vault status >/dev/null 2>&1 || {
+  local out rc=0; out="$(vault status 2>&1)" || rc=$?
+  [ "$rc" = 0 ] || {
+    echo "$out" | tail -5 >&2
     if [ "$VAULT_CLI" = mac ]; then
       echo "Vault does not answer at $VAULT_ADDR. Restart the forward: scripts/forward.sh vault vault 8200" >&2
     else

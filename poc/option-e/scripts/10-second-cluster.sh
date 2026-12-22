@@ -372,9 +372,10 @@ JSON
   echo
   echo "Logins by location and environment (entity = billable client):"
   { printf 'location\tenv\tapp_no\tservice\tmount\tentity\n'; sort "$MATRIX"; } | awk -F'\t' '{printf "  %-8s %-5s %-7s %-16s %-13s %s\n", $1, $2, $3, $4, $5, $6}'
-  while IFS=$'\t' read -r loc env appno svc m e; do
-    app="$(awk -v n="$appno" '$2==n {print $1; exit}' "$APP_NUMBERS_FILE")"; app="${app:-$appno}"
-    [ "$e" = "$(app_entity "$app")" ] && ok "$loc/$env $svc lands on app-$app" || bad "$loc/$env $svc landed on $e, not app-$app"
+  # Own variable names: this loop must not overwrite app/svc, which the secret-update check below uses.
+  while IFS=$'\t' read -r r_loc r_env r_appno r_svc r_m r_e; do
+    r_app="$(awk -v n="$r_appno" '$2==n {print $1; exit}' "$APP_NUMBERS_FILE")"; r_app="${r_app:-$r_appno}"
+    [ "$r_e" = "$(app_entity "$r_app")" ] && ok "$r_loc/$r_env $r_svc lands on app-$r_app" || bad "$r_loc/$r_env $r_svc landed on $r_e, not app-$r_app"
   done < "$MATRIX"
   n_logins="$(wc -l < "$MATRIX" | tr -d ' ')"
   n_locs="$(cut -f1 "$MATRIX" | sort -u | wc -l | tr -d ' ')"; n_envs="$(cut -f2 "$MATRIX" | sort -u | wc -l | tr -d ' ')"
@@ -390,6 +391,7 @@ JSON
   rm -f "$MATRIX"
 
   if [ "$SYNC" = 1 ]; then
+    app="${s1%%:*}"; svc="${s1#*:}"   # the first service again (payments-api)
     KP2="$KV_MOUNT/$(kv_path "$app" "$svc" "$KV_ENV" "$DC2")"; v="c2-$(date +%s)"
     vault kv patch "$KP2" SECRET_VERSION="$v" >/dev/null
     for i in $(seq 1 12); do [ "$(secret_value 2 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] && break; sleep 10; done

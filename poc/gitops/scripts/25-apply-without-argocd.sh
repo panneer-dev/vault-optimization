@@ -5,13 +5,13 @@
 #   scripts/25-apply-without-argocd.sh
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-R="$GITOPS_ROOT"; TIER="$(vault_tier)"; CLUSTER="$(jq -r .cluster "$(ls "$R"/inventory/clusters/*.json | head -1)")"
+R="$GITOPS_ROOT"; TIER="$(vault_tier)"; CLUSTER="$(jq -r .cluster "$(ls "$R"/inventory/clusters/*.json | head -1)")"; LOC="$(lab_location)"
 kubectl apply -f "$R/policy/vaultauth-shape.yaml"
 preload_images "$DEMO_IMAGE"
 for f in "$R"/inventory/apps/*.json; do
   app="$(jq -r .app "$f")"
   echo "== $app on $CLUSTER ($TIER)"
-  command helm template "$app" "$R/charts/app-secrets" -f "$f" --set vaultTier="$TIER" --set cluster="$CLUSTER" > "$R/.rendered-$app.yaml"
+  command helm template "$app" "$R/charts/app-secrets" -f "$f" --set vaultTier="$TIER" --set cluster="$CLUSTER" --set location="$LOC" > "$R/.rendered-$app.yaml"
   # Namespaces first, so the admission policy sees their labels when the VaultAuths arrive.
   kubectl apply -f "$R/.rendered-$app.yaml" --selector gitops.poc/managed=true
   kubectl apply -f "$R/.rendered-$app.yaml"

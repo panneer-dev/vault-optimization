@@ -144,6 +144,8 @@ dynamic / rotating database password examples (`scripts/06-csi-dynamic.sh`, `scr
 It also shows a payments microservice in another namespace counting as the same client
 (`scripts/08-cross-namespace.sh`), the same 2 application clients across dev, qa, test and perf (`scripts/09-multi-env.sh`),
 and across a second cluster (us-west) on the same Vault (`scripts/10-second-cluster.sh`).
+To demo it, `scripts/11-demo-walkthrough.sh` walks from organisation and environments to entities,
+calls and the client count, printing each command before it runs (`NO_PAUSE=1` to run straight through).
 
 Vault Community (OSS) in dev mode is the default; no licence is needed. Do not run against a
 production Vault: POC clients count toward that Vault's licence.

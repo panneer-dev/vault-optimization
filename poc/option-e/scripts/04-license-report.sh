@@ -51,10 +51,10 @@ fi
 jq -r -s '
   ["model","mount","client_id","application","microservice"],
   ( .[] | select(.mount_path | test("jwt-k8s|kubernetes")) |
-    [ (if (.mount_path | test("jwt-k8s/$")) then "E per-app" else "D per-microservice" end),
+    [ (if (.mount_path | test("jwt-k8s(-xns)?/$")) then "E per-app" else "D per-microservice" end),
       .mount_path, .client_id[0:8],
       ( .entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name ),
-      ( if (.mount_path | test("jwt-k8s/$")) then "(all services of app)" else (.entity_alias_metadata.service_account_name // "?") end ) ] )
+      ( if (.mount_path | test("jwt-k8s(-xns)?/$")) then "(all services of app)" else (.entity_alias_metadata.service_account_name // "?") end ) ] )
   | @tsv' "$OUT/export.jsonl" | tee "$OUT/clients.tsv" | column -t -s $'\t'
 
 echo
@@ -62,7 +62,7 @@ echo "--- Summary: billable clients per application, per model ---"
 jq -r -s '
   ( ["application","option_E_clients","option_D_clients"] | @tsv ),
   ( [ .[] | select(.mount_path | test("jwt-k8s|kubernetes")) |
-      { model: (if (.mount_path | test("jwt-k8s/$")) then "E" else "D" end),
+      { model: (if (.mount_path | test("jwt-k8s(-xns)?/$")) then "E" else "D" end),
         app: ( .entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name ) } ]
     | group_by(.app)[] |
       [ .[0].app, ([ .[] | select(.model=="E") ] | length), ([ .[] | select(.model=="D") ] | length) ] | @tsv )

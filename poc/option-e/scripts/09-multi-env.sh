@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Example: the same 2 applications (payments, orders) in 4 environments (dev, qa, uat, perf),
-# still reported as 2 Vault clients.  Run after the Option E steps (vault/02-option-e-jwt.sh).
+# Example: the same 2 applications (payments, orders) in 4 environments (dev, qa, test, perf),
+# still reported as 2 Vault clients. The base namespaces (payments, orders) are the dev environment
+# (KV_ENV=dev); this script adds qa, test and perf.  Run after the Option E steps (vault/02-option-e-jwt.sh).
 #   scripts/09-multi-env.sh          set up, deploy and check
 #   scripts/09-multi-env.sh clean    remove the env namespaces, roles, policies, KV paths and mounts
-# Optional: ENVS="dev qa uat perf" (default)   SERVICES="payments:payments-api orders:orders-api" (default)
+# Optional: ENVS="qa test perf" (default)   SERVICES="payments:payments-api orders:orders-api" (default)
 #
 # Layout: one namespace per app per environment, <app>-<env> (payments-dev, orders-qa, ...),
-# secrets at kv/poc/<env>/<app>/<service> (the kv/<env>/<app>/<service> convention).
+# secrets at secret/<org>/<datacenter>/<env>/<app number>/<service>, e.g.
+# secret/testorg/us-east/qa/appno1/payments-api (layout and KV_LEAF in vault/00-env.sh).
 #
 # Why one JWT mount per environment: every Option E role uses user_claim = namespace, so a login
 # from payments-dev looks for an alias named "payments-dev". On the single jwt-k8s mount that alias
 # cannot be added to app-payments, because an entity holds at most ONE alias per auth mount (it
 # already has "payments" there), so Vault would create a new entity per env namespace, which is a
-# new client: 2 apps x 4 envs = 8 clients. Instead the platform mounts jwt-k8s-<env> (same cluster
+# new client: 2 apps x 3 more envs = 6 more clients. Instead the platform mounts jwt-k8s-<env> (same cluster
 # keys) and gives app-payments one alias per mount: payments-dev on jwt-k8s-dev, payments-qa on
 # jwt-k8s-qa, ... Every login lands on app-payments, and Vault counts an entity once, whichever
 # alias was used: 2 apps x 4 envs = 2 clients.
@@ -23,7 +25,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
 . "$ROOT/vault/lib-jwt.sh"
-ENVS="${ENVS:-dev qa uat perf}"
+ENVS="${ENVS:-qa test perf}"
 SERVICES="${SERVICES:-payments:payments-api orders:orders-api}"
 APPS="$(for s in $SERVICES; do echo "${s%%:*}"; done | sort -u)"
 
@@ -34,7 +36,7 @@ if [ "${1:-}" = clean ]; then
     for s in $SERVICES; do
       app="${s%%:*}"; svc="${s#*:}"
       vault policy delete "$app-$svc-$env" >/dev/null 2>&1 || true
-      vault kv metadata delete "kv/poc/$env/$app/$svc" >/dev/null 2>&1 || true
+      [ "$env" = "$KV_ENV" ] || vault kv metadata delete "$KV_MOUNT/$(kv_path "$app" "$svc" "$env")" >/dev/null 2>&1 || true   # keep the base env's secret
     done
   done
   for env in $ENVS; do for app in $APPS; do kubectl wait --for=delete "namespace/$app-$env" --timeout=120s >/dev/null 2>&1 || true; done; done
@@ -76,12 +78,10 @@ for env in $ENVS; do
     echo "  $MOUNT: alias $app-$env -> app-$app"
   done
   for s in $SERVICES; do
-    app="${s%%:*}"; svc="${s#*:}"; P="$app-$svc-$env"
-    vault kv put "kv/poc/$env/$app/$svc" DB_USER="${svc//-/_}_$env" DB_PASSWORD="$(openssl rand -hex 12)" SECRET_VERSION=1 >"$Q"
-    vault policy write "$P" - >"$Q" <<POL
-path "kv/data/poc/$env/$app/$svc" { capabilities = ["read"] }
-path "kv/metadata/poc/$env/$app/$svc" { capabilities = ["read"] }
-POL
+    app="${s%%:*}"; svc="${s#*:}"; P="$app-$svc-$env"; KP="$KV_MOUNT/$(kv_path "$app" "$svc" "$env")"
+    vault kv get "$KP" >/dev/null 2>&1 || \
+      vault kv put "$KP" DB_USER="${svc//-/_}_$env" DB_PASSWORD="$(openssl rand -hex 12)" password="redis-$(openssl rand -hex 8)" SECRET_VERSION=1 >"$Q"
+    kv_policy "$app" "$svc" "$env" | vault policy write "$P" - >"$Q"
     vault write "auth/$MOUNT/role/$svc" - >"$Q" <<JSON
 {
   "role_type": "jwt", "bound_audiences": ["vault"],
@@ -92,7 +92,7 @@ POL
   "token_policies": ["$P"], "token_ttl": "1h", "token_max_ttl": "4h"
 }
 JSON
-    echo "  $MOUNT: role $svc -> policy $P (kv/poc/$env/$app/$svc)"
+    echo "  $MOUNT: role $svc -> policy $P ($KP)"
   done
 done
 
@@ -124,9 +124,9 @@ kind: VaultStaticSecret
 metadata: {name: $svc, namespace: $ns}
 spec:
   vaultAuthRef: $svc
-  mount: kv
+  mount: $KV_MOUNT
   type: kv-v2
-  path: poc/$env/$app/$svc
+  path: $(kv_path "$app" "$svc" "$env")
   refreshAfter: 30s
   hmacSecretData: true
   destination: {name: $svc-secrets, create: true}
@@ -171,7 +171,7 @@ bad() { echo "FAIL  $*"; fail=$((fail+1)); }
 for env in $ENVS; do
   for s in $SERVICES; do
     app="${s%%:*}"; svc="${s#*:}"; ns="$app-$env"
-    if kubectl -n "$ns" get secret "$svc-secrets" >/dev/null 2>&1; then ok "$ns/$svc-secrets synced from kv/poc/$env/$app/$svc"
+    if kubectl -n "$ns" get secret "$svc-secrets" >/dev/null 2>&1; then ok "$ns/$svc-secrets synced from $KV_MOUNT/$(kv_path "$app" "$svc" "$env")"
     else bad "$ns/$svc-secrets missing (kubectl -n $ns describe vaultstaticsecret $svc)"; fi
     EID="$(app_entity "$app")"
     T="$(kubectl -n "$ns" create token "$svc" --audience vault --duration 10m)"
@@ -188,9 +188,10 @@ if [ "$first_env" != "$last_env" ]; then
     bad "$app-$first_env token accepted by the $last_env role"
   else ok "$app-$first_env cannot log in to the $last_env role (namespace bound)"; fi
   VT="$(vault write -format=json "auth/jwt-k8s-$first_env/login" role="$svc" jwt="$T" | jq -r .auth.client_token)"
-  if VAULT_TOKEN="$VT" vault kv get "kv/poc/$last_env/$app/$svc" >/dev/null 2>&1; then
-    bad "$first_env token can read kv/poc/$last_env/$app/$svc"
-  else ok "$first_env token cannot read kv/poc/$last_env/$app/$svc (policy per env)"; fi
+  LP="$KV_MOUNT/$(kv_path "$app" "$svc" "$last_env")"
+  if VAULT_TOKEN="$VT" vault kv get "$LP" >/dev/null 2>&1; then
+    bad "$first_env token can read $LP"
+  else ok "$first_env token cannot read $LP (policy per env)"; fi
 fi
 
 echo

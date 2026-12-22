@@ -42,11 +42,11 @@ if ! grep -qx "$APP $SVC" "$APPS_FILE"; then
 fi
 
 # 2. Vault: secret, policy, role (same as vault/01-base.sh and vault/02-option-e-jwt.sh, for one service).
-vault kv put "kv/poc/$APP/$SVC" DB_USER="${SVC//-/_}_user" DB_PASSWORD="$(openssl rand -hex 12)" SECRET_VERSION=1
-vault policy write "$APP-$SVC" - <<POL
-path "kv/data/poc/$APP/$SVC" { capabilities = ["read"] }
-path "kv/metadata/poc/$APP/$SVC" { capabilities = ["read"] }
-POL
+KVP="$KV_MOUNT/$(kv_path "$APP" "$SVC")"
+if [ "$KV_LEAF" = service ] || ! vault kv get "$KVP" >/dev/null 2>&1; then   # KV_LEAF=app: keep the shared app secret
+  vault kv put "$KVP" DB_USER="${SVC//-/_}_user" DB_PASSWORD="$(openssl rand -hex 12)" SECRET_VERSION=1
+fi
+kv_policy "$APP" "$SVC" | vault policy write "$APP-$SVC" -
 vault write "auth/jwt-k8s/role/$SVC" - <<JSON
 {
   "role_type": "jwt", "bound_audiences": ["vault"],
@@ -59,7 +59,7 @@ vault write "auth/jwt-k8s/role/$SVC" - <<JSON
 JSON
 
 # 3. Kubernetes: the new service only.
-kubectl apply -f "$(ls "$DIR"/0*-"$SVC".yaml)"
+render_app "$APP" "$(ls "$DIR"/0*-"$SVC".yaml)" | kubectl apply -f -
 auth_block "$DIR/auth-option-e.yaml" "$SVC" | kubectl apply -f -
 echo "Waiting for $APP/$SVC-secrets"
 for i in $(seq 1 18); do kubectl -n "$APP" get secret "$SVC-secrets" >/dev/null 2>&1 && break; sleep 10; done

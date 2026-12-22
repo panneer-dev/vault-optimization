@@ -1,7 +1,7 @@
 # CSI example: payments-ledger secrets mounted as FILES in the pod. No Kubernetes Secret is created
 # (syncSecret is off in the driver). The CSI provider logs in on the SAME jwt-k8s mount and role as
 # VSO (Option E), so the login lands on entity app-payments: no extra client.
-# ${VAULT_ADDR_IN_CLUSTER} and ${VAULT_NAMESPACE_LINE} are filled in by scripts/06-csi-dynamic.sh.
+# ${VAULT_ADDR_IN_CLUSTER}, ${VAULT_NAMESPACE_LINE} and ${LEDGER_KV_DATA_PATH} are filled in by scripts/06-csi-dynamic.sh.
 apiVersion: secrets-store.csi.x-k8s.io/v1
 kind: SecretProviderClass
 metadata:
@@ -17,10 +17,10 @@ ${VAULT_NAMESPACE_LINE}
     audience: vault                      # matches bound_audiences on the role
     objects: |
       - objectName: DB_PASSWORD
-        secretPath: kv/data/poc/payments/payments-ledger
+        secretPath: ${LEDGER_KV_DATA_PATH}
         secretKey: DB_PASSWORD
       - objectName: SECRET_VERSION
-        secretPath: kv/data/poc/payments/payments-ledger
+        secretPath: ${LEDGER_KV_DATA_PATH}
         secretKey: SECRET_VERSION
 ${STATIC_DB_OBJECT}
 ---

@@ -14,9 +14,9 @@ metadata:
   namespace: orders
 spec:
   vaultAuthRef: orders-redis            # per-microservice VaultAuth -> per-microservice Vault role
-  mount: kv
+  mount: ${KV_MOUNT}                  # filled in by render_app (vault/00-env.sh)
   type: kv-v2
-  path: poc/orders/orders-redis          # kv/<env>/<app>/<service> convention
+  path: ${KV_PATH}                    # <org>/<datacenter>/<env>/<app number>[/<service>]
   refreshAfter: 30s
   hmacSecretData: true
   destination:

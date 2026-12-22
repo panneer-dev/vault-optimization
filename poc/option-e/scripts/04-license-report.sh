@@ -90,10 +90,10 @@ jq -r -s '
     { app: .auth.metadata.app_namespace,
       svc: (.auth.metadata.service_account // .auth.metadata.role),
       login: ((.request.path // "") | test("^auth/.*/login$")),
-      read:  ((.request.path // "") | startswith("kv/data/")) } ]
+      read:  ((.request.path // "") | startswith($kvm + "/data/")) } ]
   | group_by([.app,.svc]) | .[] |
     [ .[0].app, .[0].svc, ([.[]|select(.login)]|length), ([.[]|select(.read)]|length) ]
-  | @tsv' "$OUT/audit.log" \
+  | @tsv' --arg kvm "$KV_MOUNT" "$OUT/audit.log" \
   | (echo -e "application\tmicroservice\tlogins\tsecret_reads"; cat) | tee "$OUT/usage-per-microservice.tsv" | column -t
 
 echo

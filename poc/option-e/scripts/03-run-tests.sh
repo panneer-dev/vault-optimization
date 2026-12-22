@@ -22,8 +22,15 @@ if login payments-ledger "$T" >/dev/null; then bad "payments-fraud logged in as 
 
 echo "== TC-03b a service token cannot read a sibling's path"
 FT="$(login payments-fraud "$T")"
-if VAULT_TOKEN="$FT" vault kv get kv/poc/payments/payments-ledger >/dev/null 2>&1; then bad "fraud read ledger secret"; else ok "fraud denied kv/poc/payments/payments-ledger"; fi
-if VAULT_TOKEN="$FT" vault kv get kv/poc/payments/payments-fraud >/dev/null 2>&1; then ok "fraud reads its own path"; else bad "fraud cannot read own path"; fi
+LP="$KV_MOUNT/$(kv_path payments payments-ledger)"; FP="$KV_MOUNT/$(kv_path payments payments-fraud)"
+if [ "$KV_LEAF" = service ]; then
+  if VAULT_TOKEN="$FT" vault kv get "$LP" >/dev/null 2>&1; then bad "fraud read ledger secret"; else ok "fraud denied $LP"; fi
+else
+  echo "SKIP  KV_LEAF=app: the services of payments share $LP, so a sibling can read it"
+fi
+if VAULT_TOKEN="$FT" vault kv get "$FP" >/dev/null 2>&1; then ok "fraud reads its own path $FP"; else bad "fraud cannot read own path"; fi
+OP="$KV_MOUNT/$(kv_path orders orders-api)"
+if VAULT_TOKEN="$FT" vault kv get "$OP" >/dev/null 2>&1; then bad "payments-fraud read $OP"; else ok "payments-fraud denied another app's path $OP"; fi
 
 echo "== TC-04 cross-application isolation"
 OT="$(tok orders orders-api)"
@@ -39,7 +46,7 @@ if [[ "$MOUNT" == "jwt-k8s" ]]; then
 fi
 
 echo "== TC-05 rotation reaches the pod"
-vault kv patch kv/poc/payments/payments-api SECRET_VERSION=2 >/dev/null
+vault kv patch "$KV_MOUNT/$(kv_path payments payments-api)" SECRET_VERSION=2 >/dev/null
 sleep 45
 V="$(kubectl -n payments get secret payments-api-secrets -o jsonpath='{.data.SECRET_VERSION}' | base64 -d)"
 [[ "$V" == "2" ]] && ok "payments-api-secrets SECRET_VERSION=2" || bad "Secret still at version $V"

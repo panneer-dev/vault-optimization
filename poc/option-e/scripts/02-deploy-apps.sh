@@ -44,7 +44,7 @@ kubectl -n payments delete secret payments-reports-secrets --ignore-not-found >/
 for app in payments orders; do
   kubectl apply -f "$ROOT/apps/$app/00-namespace.yaml"
   with_ns "$ROOT/apps/$app/$AUTH_FILE" | kubectl apply -f -
-  for f in "$ROOT"/apps/$app/0[1-9]-*.yaml; do kubectl apply -f "$f"; done
+  for f in "$ROOT"/apps/$app/0[1-9]-*.yaml; do render_app "$app" "$f" | kubectl apply -f -; done
 done
 
 echo "Waiting for VSO to sync every Secret with the $MODEL VaultAuth (up to 3 minutes)"
@@ -77,10 +77,11 @@ if [ -n "$missing" ]; then
   echo "token policies: $(echo "$plogin" | jq -c '.auth.policies' 2>/dev/null || echo "$plogin" | tail -n 3)" >&2
   ptok="$(echo "$plogin" | jq -r '.auth.client_token // empty' 2>/dev/null)"
   if [ -n "$ptok" ]; then
-    if VAULT_TOKEN="$ptok" vault kv get "kv/poc/$papp/$psvc" >/dev/null 2>&1; then
-      echo "direct read of kv/poc/$papp/$psvc with a fresh token: OK -> VSO holds a stale token; run: kubectl -n vault-secrets-operator-system rollout restart deploy" >&2
+    ppath="$KV_MOUNT/$(kv_path "$papp" "$psvc")"
+    if VAULT_TOKEN="$ptok" vault kv get "$ppath" >/dev/null 2>&1; then
+      echo "direct read of $ppath with a fresh token: OK -> VSO holds a stale token; run: kubectl -n vault-secrets-operator-system rollout restart deploy" >&2
     else
-      echo "direct read of kv/poc/$papp/$psvc with a fresh token: DENIED -> policy problem; re-run vault/01-base.sh" >&2
+      echo "direct read of $ppath with a fresh token: DENIED -> policy problem; re-run vault/01-base.sh" >&2
     fi
   fi
   echo "policy $papp-$psvc:" >&2; vault policy read "$papp-$psvc" >&2 || echo "  (missing: re-run vault/01-base.sh)" >&2

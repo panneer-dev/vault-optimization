@@ -1,26 +1,32 @@
 #!/usr/bin/env bash
-# Example: a SECOND Kubernetes cluster using the same Vault. The same apps (payments, orders) run in
-# both clusters, and Vault still counts ONE client per app (2 in total).
-# Run after the Option E steps (vault/02-option-e-jwt.sh) on the first cluster.
+# Example: a SECOND Kubernetes cluster (location us-west) using the same Vault as the first (us-east).
+# The same apps (payments = appno1, orders = appno2) run in both locations and in every environment
+# (dev, qa, test, perf), and Vault still counts ONE client per app: 2 in total.
+# Run after the Option E steps on the first cluster (and scripts/09-multi-env.sh for its qa/test/perf).
 #
 #   scripts/10-second-cluster.sh check     no cluster 2 yet: can another Apple container VM reach this Vault? (VPN check, ~1 min)
 #   scripts/10-second-cluster.sh create    create cluster 2 (Calico), install VSO pointing at the first cluster's Vault
-#   scripts/10-second-cluster.sh test      Vault mount for cluster 2, deploy the apps there, run the checks
-#   scripts/10-second-cluster.sh clean     remove the apps in cluster 2, its Vault mount and the Vault NodePort
+#   scripts/10-second-cluster.sh test      Vault mounts for cluster 2, deploy dev/qa/test/perf there, then the
+#                                          combined check: every location x environment login lands on its app entity
+#   scripts/10-second-cluster.sh clean     remove the apps in cluster 2, its Vault mounts, policies, secrets and the NodePort
 #   scripts/10-second-cluster.sh delete    clean, then delete cluster 2
 #
 # Settings: CLUSTER2_NAME=vso-poc-2  CLUSTER2_WORKERS=0 (control plane only, ~4 GB)  CLUSTER2_MOUNT=jwt-k8s-c2
+#           CLUSTER2_DC=us-west  CLUSTER2_ENVS="qa test perf" (dev = the base namespaces payments, orders)
 #           VAULT_NODEPORT=30820  SERVICES="payments:payments-api orders:orders-api"
 #
 # How it maps (the multi-region shape: every cluster points at the central Vault):
-#   - Cluster 2 has its own service-account signing keys, so it gets its own JWT mount (jwt-k8s-c2)
-#     configured with cluster 2's public keys. Vault cannot reach cluster 2's API server, so the keys
-#     are uploaded (JWT_KEYS=pubkeys style). Re-run "test" after cluster 2 is recreated.
-#   - The app entity gets one alias per cluster mount: app-payments has "payments" on jwt-k8s
-#     (cluster 1) and "payments" on jwt-k8s-c2 (cluster 2). Same namespace names in every cluster.
-#   - Roles on jwt-k8s-c2 reuse the SAME per-microservice policies (payments-payments-api, ...), so a
-#     service reads the same secret in both clusters.
-#   - Vault counts an entity once, whichever alias logs in: 2 clusters x 2 apps = 2 clients.
+#   - Secrets: secret/testorg/<location>/<env>/<app number>/<service>, e.g.
+#     secret/testorg/us-west/qa/appno1/payments-api (layout in vault/00-env.sh).
+#   - Cluster 2 has its own service-account signing keys, so it gets its own JWT mounts, configured
+#     with cluster 2's public keys (Vault cannot reach cluster 2's API server). Re-run "test" after
+#     cluster 2 is recreated.
+#   - One mount per (cluster, environment), because an entity holds at most ONE alias per mount:
+#       us-east: jwt-k8s (dev), jwt-k8s-qa, jwt-k8s-test, jwt-k8s-perf      (scripts/09-multi-env.sh)
+#       us-west: jwt-k8s-c2 (dev), jwt-k8s-c2-qa, jwt-k8s-c2-test, jwt-k8s-c2-perf   (this script)
+#     app-payments gets one alias on each: payments, payments-qa, ... on every mount of both clusters.
+#   - One role per microservice on each mount, with a policy for that location and environment.
+#   - Vault counts an entity once, whichever alias logs in: 2 locations x 4 envs x 2 apps = 2 clients.
 # The first cluster's Vault is exposed to cluster 2 as a NodePort on the first cluster's node
 # address (Apple container VMs share one network). Only for the in-cluster POC Vault; with
 # test-ent / external-ent, cluster 2's VSO uses VAULT_ADDR_IN_CLUSTER like cluster 1.
@@ -28,7 +34,7 @@
 # If cluster 2 cannot reach Vault (for example a VPN client that blocks VM-to-VM traffic), "create"
 # still builds cluster 2 but skips VSO, and "test" runs in identity-only mode: Vault never needs to
 # reach cluster 2 (its public keys are uploaded), so the script logs in from the Mac with cluster 2's
-# service-account tokens and checks the entity and client count. Only the secret sync is skipped.
+# service-account tokens and checks the entities and client count. Only the secret sync is skipped.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/vault/00-env.sh"
@@ -133,12 +139,20 @@ cmd_create() {
   echo "Cluster 2 is ready. Next: scripts/10-second-cluster.sh test"
 }
 
+DC2="${CLUSTER2_DC:-us-west}"
+ENVS2="${CLUSTER2_ENVS:-qa test perf}"
+# mount_for ENV: cluster 2's mount for an environment (the base env uses MOUNT2 itself)
+mount_for() { if [ "$1" = "$KV_ENV" ]; then echo "$MOUNT2"; else echo "$MOUNT2-$1"; fi; }
+ns_for()    { if [ "$2" = "$KV_ENV" ]; then echo "$1"; else echo "$1-$2"; fi; }   # app env -> namespace
+policy_for() { echo "$1-$2-$3-$DC2"; }   # app svc env -> policy name in cluster 2
+ALL_ENVS2="$KV_ENV $ENVS2"
+
 # Option E client entities: entities with an alias on an Option E mount (jwt-k8s or jwt-k8s-*, not jwt-k8s-svc).
 e_entities() {
   local id
   for id in $(vault list -format=json identity/entity/id 2>/dev/null | jq -r '.[]'); do
     vault read -format=json "identity/entity/id/$id" | jq -r '
-      select([.data.aliases[]?.mount_path] | any(test("^jwt-k8s(-[a-z0-9]+)?/$") and (test("^jwt-k8s-svc/$") | not))) | .data.name'
+      select([.data.aliases[]?.mount_path] | any(test("^jwt-k8s(-[a-z0-9-]+)?/$") and (test("^jwt-k8s-svc/$") | not))) | .data.name'
   done | sort -u
 }
 app_entity() {
@@ -152,37 +166,37 @@ secret_value() {   # ctx ns secret key -> decoded value ("" if missing)
   else kubectl -n "$1" get secret "$2" -o json 2>/dev/null; fi | jq -r --arg k "$3" '.data[$k] // empty' | base64 -d 2>/dev/null || true
 }
 
-render_identity() {   # app svc: only the namespace and service account (identity-only mode)
+render_identity() {   # ns svc: only the namespace and service account (identity-only mode)
   printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: %s, labels: {poc.cluster: "2"}}\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata: {name: %s, namespace: %s}\n' "$1" "$2" "$1"
 }
 
-render() {   # app svc
-  local app="$1" svc="$2"
+render() {   # env app svc
+  local env="$1" app="$2" svc="$3" ns; ns="$(ns_for "$2" "$1")"
   cat <<YAML
 apiVersion: v1
 kind: Namespace
-metadata: {name: $app, labels: {app.kubernetes.io/part-of: $app, poc.cluster: "2"}}
+metadata: {name: $ns, labels: {app.kubernetes.io/part-of: $app, poc.cluster: "2", poc.env: $env}}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: $svc, namespace: $app}
+metadata: {name: $svc, namespace: $ns}
 ---
 apiVersion: secrets.hashicorp.com/v1beta1
 kind: VaultAuth
-metadata: {name: $svc, namespace: $app, labels: {poc.model: option-e}}
+metadata: {name: $svc, namespace: $ns, labels: {poc.model: option-e}}
 spec:
   method: jwt
-  mount: $MOUNT2                 # cluster 2's JWT mount
+  mount: $(mount_for "$env")             # cluster 2, $env
   jwt: {role: $svc, serviceAccount: $svc, audiences: ["vault"], tokenExpirationSeconds: 600}
 ---
 apiVersion: secrets.hashicorp.com/v1beta1
 kind: VaultStaticSecret
-metadata: {name: $svc, namespace: $app}
+metadata: {name: $svc, namespace: $ns}
 spec:
   vaultAuthRef: $svc
-  mount: kv
+  mount: $KV_MOUNT
   type: kv-v2
-  path: poc/$app/$svc              # the same secret as in cluster 1
+  path: $(kv_path "$app" "$svc" "$env" "$DC2")
   refreshAfter: 30s
   hmacSecretData: true
   destination: {name: $svc-secrets, create: true}
@@ -190,7 +204,7 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: $svc, namespace: $app, labels: {app.kubernetes.io/part-of: $app, app.kubernetes.io/name: $svc}}
+metadata: {name: $svc, namespace: $ns, labels: {app.kubernetes.io/part-of: $app, app.kubernetes.io/name: $svc}}
 spec:
   replicas: 1
   selector: {matchLabels: {app.kubernetes.io/name: $svc}}
@@ -202,7 +216,7 @@ spec:
         - name: app
           image: busybox:1.36
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "while true; do echo \"\$(date -u +%FT%TZ) $svc cluster=2 version=\$SECRET_VERSION\"; sleep 30; done"]
+          command: ["sh", "-c", "while true; do echo \"\$(date -u +%FT%TZ) $svc $DC2/$env version=\$SECRET_VERSION\"; sleep 30; done"]
           envFrom: [{secretRef: {name: $svc-secrets}}]
           resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 32Mi}}
 YAML
@@ -214,116 +228,156 @@ cmd_test() {
   for app in $APPS; do app_entity "$app" >/dev/null; done
   before="$(e_entities | wc -l | tr -d ' ')"
 
-  echo "== Vault: mount $MOUNT2 with cluster 2's signing keys"
+  echo "== Vault: cluster 2 ($DC2) mounts with its signing keys, one per environment"
   local issuer pems=() pem
   issuer="$(k2 get --raw /.well-known/openid-configuration | jq -r .issuer)"
   while IFS= read -r -d '' pem; do pems+=("jwt_validation_pubkeys=$pem"); done < <(
     k2 get --raw /openid/v1/jwks | python3 -I "$ROOT/vault/jwks-to-pem.py" \
       | awk '/BEGIN/{k=""} {k=k $0 "\n"} /END/{printf "%s%c", k, 0}')
   [ "${#pems[@]}" -gt 0 ] || { echo "No signing keys found in cluster 2's JWKS" >&2; exit 1; }
-  vault auth enable -path="$MOUNT2" jwt >/dev/null 2>&1 || true
-  vault write "auth/$MOUNT2/config" ${pems[@]+"${pems[@]}"} bound_issuer="$issuer" >/dev/null
-  ACC2="$(mount_accessor "$MOUNT2")"
 
-  echo "== Vault: alias per app on $MOUNT2, role per microservice (same policies as cluster 1)"
-  for app in $APPS; do
-    EID="$(app_entity "$app")"
-    if ! vault read -format=json "identity/entity/id/$EID" | jq -e --arg a "$ACC2" '.data.aliases[]? | select(.mount_accessor==$a)' >/dev/null; then
-      vault write identity/entity-alias name="$app" canonical_id="$EID" mount_accessor="$ACC2" >/dev/null
-    fi
-    echo "  $MOUNT2: alias $app -> app-$app"
-  done
-  for s in $SERVICES; do
-    app="${s%%:*}"; svc="${s#*:}"
-    vault policy read "$app-$svc" >/dev/null 2>&1 || { echo "Policy $app-$svc not found: run vault/01-base.sh first" >&2; exit 1; }
-    vault write "auth/$MOUNT2/role/$svc" - >/dev/null <<JSON
+  for env in $ALL_ENVS2; do
+    M="$(mount_for "$env")"
+    vault auth enable -path="$M" jwt >/dev/null 2>&1 || true
+    vault write "auth/$M/config" ${pems[@]+"${pems[@]}"} bound_issuer="$issuer" >/dev/null
+    ACC="$(mount_accessor "$M")"
+    for app in $APPS; do
+      EID="$(app_entity "$app")"; ns="$(ns_for "$app" "$env")"
+      if ! vault read -format=json "identity/entity/id/$EID" | jq -e --arg a "$ACC" '.data.aliases[]? | select(.mount_accessor==$a)' >/dev/null; then
+        vault write identity/entity-alias name="$ns" canonical_id="$EID" mount_accessor="$ACC" >/dev/null
+      fi
+    done
+    for s in $SERVICES; do
+      app="${s%%:*}"; svc="${s#*:}"; ns="$(ns_for "$app" "$env")"; P="$(policy_for "$app" "$svc" "$env")"
+      KP="$KV_MOUNT/$(kv_path "$app" "$svc" "$env" "$DC2")"
+      vault kv get "$KP" >/dev/null 2>&1 || \
+        vault kv put "$KP" DB_USER="${svc//-/_}_${DC2//-/_}_$env" DB_PASSWORD="$(openssl rand -hex 12)" SECRET_VERSION=1 >/dev/null
+      kv_policy "$app" "$svc" "$env" "$DC2" | vault policy write "$P" - >/dev/null
+      vault write "auth/$M/role/$svc" - >/dev/null <<JSON
 {
   "role_type": "jwt", "bound_audiences": ["vault"],
   "user_claim": "/kubernetes.io/namespace", "user_claim_json_pointer": true,
   "bound_claims_type": "string",
-  "bound_claims": {"/kubernetes.io/namespace": "$app", "/kubernetes.io/serviceaccount/name": "$svc"},
+  "bound_claims": {"/kubernetes.io/namespace": "$ns", "/kubernetes.io/serviceaccount/name": "$svc"},
   "claim_mappings": {"/kubernetes.io/serviceaccount/name": "service_account", "/kubernetes.io/namespace": "app_namespace"},
-  "token_policies": ["$app-$svc"], "token_ttl": "1h", "token_max_ttl": "4h"
+  "token_policies": ["$P"], "token_ttl": "1h", "token_max_ttl": "4h"
 }
 JSON
-    echo "  $MOUNT2: role $svc -> policy $app-$svc"
+      echo "  $M: alias $ns -> app-$app, role $svc -> $KP"
+    done
   done
 
   SYNC=1
-  k2 -n vault-secrets-operator-system get deploy >/dev/null 2>&1 && [ -n "$(k2 -n vault-secrets-operator-system get deploy -o name 2>/dev/null)" ] || SYNC=0
+  [ -n "$(k2 -n vault-secrets-operator-system get deploy -o name 2>/dev/null)" ] || SYNC=0
   if [ "$SYNC" = 1 ]; then
-    echo "== Cluster 2: deploy"
-    for s in $SERVICES; do render "${s%%:*}" "${s#*:}"; echo "---"; done | k2 apply -f -
-  else
-    echo "== Cluster 2: no VSO (cluster 2 cannot reach Vault), identity-only: namespaces and service accounts"
-    for s in $SERVICES; do render_identity "${s%%:*}" "${s#*:}"; echo "---"; done | k2 apply -f -
-  fi
-  if [ "$SYNC" = 1 ]; then
+    echo "== Cluster 2: deploy (environments: $ALL_ENVS2)"
+    for env in $ALL_ENVS2; do for s in $SERVICES; do render "$env" "${s%%:*}" "${s#*:}"; echo "---"; done; done | k2 apply -f -
     echo "waiting for the secrets to sync in cluster 2..."
-    for i in $(seq 1 24); do
+    for i in $(seq 1 30); do
       missing=0
-      for s in $SERVICES; do k2 -n "${s%%:*}" get secret "${s#*:}-secrets" >/dev/null 2>&1 || missing=$((missing+1)); done
+      for env in $ALL_ENVS2; do for s in $SERVICES; do
+        k2 -n "$(ns_for "${s%%:*}" "$env")" get secret "${s#*:}-secrets" >/dev/null 2>&1 || missing=$((missing+1))
+      done; done
       [ "$missing" -eq 0 ] && break
       sleep 10
     done
+  else
+    echo "== Cluster 2: no VSO (cluster 2 cannot reach Vault), identity-only: namespaces and service accounts"
+    for env in $ALL_ENVS2; do for s in $SERVICES; do render_identity "$(ns_for "${s%%:*}" "$env")" "${s#*:}"; echo "---"; done; done | k2 apply -f -
   fi
 
   echo "== Checks"
   pass=0; fail=0
   ok()  { echo "PASS  $*"; pass=$((pass+1)); }
   bad() { echo "FAIL  $*"; fail=$((fail+1)); }
-  for s in $SERVICES; do
-    app="${s%%:*}"; svc="${s#*:}"; EID="$(app_entity "$app")"
-    if [ "$SYNC" = 0 ]; then echo "SKIP  cluster 2: secret sync (identity-only)"
-    else k2 -n "$app" get secret "$svc-secrets" >/dev/null 2>&1 && ok "cluster 2: $app/$svc-secrets synced" \
-      || bad "cluster 2: $app/$svc-secrets missing (container exec $C2 kubectl -n $app describe vaultstaticsecret $svc)"; fi
-    T2="$(k2 -n "$app" create token "$svc" --audience vault --duration 10m)"
-    L2="$(vault write -format=json "auth/$MOUNT2/login" role="$svc" jwt="$T2" 2>/dev/null | jq -r '.auth.entity_id // empty')"
-    [ "$L2" = "$EID" ] && ok "cluster 2: $svc lands on app-$app" || bad "cluster 2: $svc landed on '${L2:-login failed}', not app-$app ($EID)"
-    T1="$(kubectl -n "$app" create token "$svc" --audience vault --duration 10m 2>/dev/null || true)"
-    if [ -n "$T1" ]; then
-      L1="$(vault write -format=json auth/jwt-k8s/login role="$svc" jwt="$T1" 2>/dev/null | jq -r '.auth.entity_id // empty')"
-      [ "$L1" = "$EID" ] && ok "cluster 1: $svc lands on the same entity app-$app" || bad "cluster 1: $svc landed on '${L1:-login failed}'"
-    else
-      echo "SKIP  cluster 1: $app/$svc not deployed (scripts/02-deploy-apps.sh option-e)"
-    fi
-    if vault write -format=json auth/jwt-k8s/login role="$svc" jwt="$T2" >/dev/null 2>&1; then
-      bad "cluster 2's token accepted on cluster 1's mount"
-    else ok "cluster 2's token refused on cluster 1's mount (different signing keys)"; fi
-  done
-
-  # One secret update reaches both clusters.
-  s1="$(echo "$SERVICES" | awk '{print $1}')"; app="${s1%%:*}"; svc="${s1#*:}"
-  if [ "$SYNC" = 1 ] && kubectl -n "$app" get secret "$svc-secrets" >/dev/null 2>&1; then
-    v="c2-$(date +%s)"
-    vault kv patch "kv/poc/$app/$svc" SECRET_VERSION="$v" >/dev/null
-    for i in $(seq 1 12); do
-      [ "$(secret_value 1 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] && [ "$(secret_value 2 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] && break
-      sleep 10
+  MATRIX="$(mktemp)"
+  # login CTX LOCATION ENV APP SVC NS MOUNT: log in with the service's own token, record the entity.
+  login_row() {
+    local ctx="$1" loc="$2" env="$3" app="$4" svc="$5" ns="$6" m="$7" t e
+    if [ "$ctx" = 2 ]; then t="$(k2 -n "$ns" create token "$svc" --audience vault --duration 10m 2>/dev/null || true)"
+    else t="$(kubectl -n "$ns" create token "$svc" --audience vault --duration 10m 2>/dev/null || true)"; fi
+    [ -n "$t" ] || return 1
+    e="$(vault write -format=json "auth/$m/login" role="$svc" jwt="$t" 2>/dev/null | jq -r '.auth.entity_id // empty')"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$loc" "$env" "$(app_no "$app")" "$svc" "$m" "${e:-login-failed}" >> "$MATRIX"
+    [ -n "$e" ]
+  }
+  for env in $ALL_ENVS2; do
+    for s in $SERVICES; do
+      app="${s%%:*}"; svc="${s#*:}"; ns="$(ns_for "$app" "$env")"; EID="$(app_entity "$app")"
+      if [ "$SYNC" = 1 ]; then
+        k2 -n "$ns" get secret "$svc-secrets" >/dev/null 2>&1 && ok "$DC2/$env: $ns/$svc-secrets synced" \
+          || bad "$DC2/$env: $ns/$svc-secrets missing (container exec $C2 kubectl -n $ns describe vaultstaticsecret $svc)"
+      fi
+      login_row 2 "$DC2" "$env" "$app" "$svc" "$ns" "$(mount_for "$env")" || true
+      # Cluster 1 (us-east): dev on jwt-k8s, other envs on jwt-k8s-<env> when scripts/09-multi-env.sh ran.
+      m1=jwt-k8s; [ "$env" = "$KV_ENV" ] || m1="jwt-k8s-$env"
+      if kubectl get namespace "$ns" >/dev/null 2>&1 && vault read "auth/$m1/role/$svc" >/dev/null 2>&1; then
+        login_row 1 "$KV_DC" "$env" "$app" "$svc" "$ns" "$m1" || true
+      fi
     done
-    [ "$(secret_value 1 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] && [ "$(secret_value 2 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] \
-      && ok "one update of kv/poc/$app/$svc reached both clusters" || bad "kv/poc/$app/$svc update did not reach both clusters in 2 minutes"
+  done
+  # Isolation: a cluster 2 token is refused on cluster 1's mount, and cannot read another location's secret.
+  s1="$(echo "$SERVICES" | awk '{print $1}')"; app="${s1%%:*}"; svc="${s1#*:}"
+  T2="$(k2 -n "$app" create token "$svc" --audience vault --duration 10m)"
+  if vault write -format=json auth/jwt-k8s/login role="$svc" jwt="$T2" >/dev/null 2>&1; then bad "cluster 2's token accepted on cluster 1's mount"
+  else ok "cluster 2's token refused on cluster 1's mount jwt-k8s (different signing keys)"; fi
+  VT="$(vault write -format=json "auth/$MOUNT2/login" role="$svc" jwt="$T2" | jq -r .auth.client_token)"
+  EP="$KV_MOUNT/$(kv_path "$app" "$svc" "$KV_ENV" "$KV_DC")"
+  if VAULT_TOKEN="$VT" vault kv get "$EP" >/dev/null 2>&1; then bad "$DC2 token can read $EP"
+  else ok "$DC2/$KV_ENV token cannot read $EP (policy per location)"; fi
+
+  echo
+  echo "Logins by location and environment (entity = billable client):"
+  { printf 'location\tenv\tapp_no\tservice\tmount\tentity\n'; sort "$MATRIX"; } | awk -F'\t' '{printf "  %-8s %-5s %-7s %-16s %-16s %s\n", $1, $2, $3, $4, $5, $6}'
+  while IFS=$'\t' read -r loc env appno svc m e; do
+    app="$(awk -v n="$appno" '$2==n {print $1; exit}' "$APP_NUMBERS_FILE")"; app="${app:-$appno}"
+    [ "$e" = "$(app_entity "$app")" ] && ok "$loc/$env $svc lands on app-$app" || bad "$loc/$env $svc landed on $e, not app-$app"
+  done < "$MATRIX"
+  n_logins="$(wc -l < "$MATRIX" | tr -d ' ')"
+  n_locs="$(cut -f1 "$MATRIX" | sort -u | wc -l | tr -d ' ')"; n_envs="$(cut -f2 "$MATRIX" | sort -u | wc -l | tr -d ' ')"
+  n_clients="$(cut -f6 "$MATRIX" | grep -v login-failed | sort -u | wc -l | tr -d ' ')"
+  n_apps="$(echo "$APPS" | wc -w | tr -d ' ')"
+  echo
+  echo "Combined: $n_logins logins across $n_locs location(s) x $n_envs environment(s) -> $n_clients distinct entities (apps: $n_apps)"
+  [ "$n_clients" = "$n_apps" ] && ok "$n_locs locations x $n_envs environments = $n_apps clients (one per application)" \
+    || bad "expected $n_apps clients, saw $n_clients distinct entities"
+  [ "$n_locs" -ge 2 ] || echo "NOTE  only $n_locs location logged in; deploy cluster 1's apps (step 3) for the full picture"
+  [ "$n_envs" -ge 4 ] || echo "NOTE  only $n_envs environment(s); run scripts/09-multi-env.sh on cluster 1 for qa/test/perf there too"
+  rm -f "$MATRIX"
+
+  # One secret update per location: a us-east update reaches us-east only (locations have their own secrets).
+  if [ "$SYNC" = 1 ]; then
+    KP2="$KV_MOUNT/$(kv_path "$app" "$svc" "$KV_ENV" "$DC2")"; v="c2-$(date +%s)"
+    vault kv patch "$KP2" SECRET_VERSION="$v" >/dev/null
+    for i in $(seq 1 12); do [ "$(secret_value 2 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] && break; sleep 10; done
+    [ "$(secret_value 2 "$app" "$svc-secrets" SECRET_VERSION)" = "$v" ] && ok "update of $KP2 reached cluster 2" || bad "$KP2 update did not reach cluster 2 in 2 minutes"
+    [ "$(secret_value 1 "$app" "$svc-secrets" SECRET_VERSION)" != "$v" ] && ok "cluster 1 ($KV_DC) keeps its own secret" || bad "cluster 1 picked up the $DC2 value"
   fi
 
   echo
-  echo "Aliases per application entity (one per cluster mount):"
+  echo "Aliases per application entity (one per mount):"
   for app in $APPS; do
-    EID="$(app_entity "$app")"; echo "  app-$app ($EID)"
+    EID="$(app_entity "$app")"; echo "  app-$app = $(app_no "$app") ($EID)"
     vault read -format=json "identity/entity/id/$EID" | jq -r '.data.aliases[] | "      \(.mount_path)  \(.name)"' | sort
   done
   after="$(e_entities | wc -l | tr -d ' ')"
+  [ "$after" = "$before" ] && ok "no new entity for cluster 2: still $after Option E client(s)" || bad "Option E client entities $before -> $after"
   echo
-  [ "$after" = "$before" ] && ok "2 clusters, still $after Option E client(s): no new entity for cluster 2" \
-    || bad "Option E client entities $before -> $after"
-  echo
-  echo "Result: $pass passed, $fail failed. Report: scripts/04-license-report.sh (jwt-k8s and $MOUNT2 rows share each app's client_id)"
+  echo "Result: $pass passed, $fail failed. Report: scripts/04-license-report.sh (all mounts of an app share its client_id)"
   [ "$fail" -eq 0 ]
 }
 
 cmd_clean() {
-  for app in $APPS; do k2 delete namespace "$app" --ignore-not-found --wait=false >/dev/null 2>&1 || true; done
-  vault auth disable "$MOUNT2" >/dev/null 2>&1 || true    # also removes its roles and the aliases on it
-  [ "$VAULT_MODE" = local ] && kubectl -n vault delete service vault-nodeport --ignore-not-found >/dev/null 2>&1 || true
+  for env in $ALL_ENVS2; do
+    for app in $APPS; do k2 delete namespace "$(ns_for "$app" "$env")" --ignore-not-found --wait=false >/dev/null 2>&1 || true; done
+    vault auth disable "$(mount_for "$env")" >/dev/null 2>&1 || true    # also removes its roles and aliases
+    for s in $SERVICES; do
+      app="${s%%:*}"; svc="${s#*:}"
+      vault policy delete "$(policy_for "$app" "$svc" "$env")" >/dev/null 2>&1 || true
+      vault kv metadata delete "$KV_MOUNT/$(kv_path "$app" "$svc" "$env" "$DC2")" >/dev/null 2>&1 || true
+    done
+  done
+  if [ "$VAULT_MODE" = local ]; then kubectl -n vault delete service vault-nodeport --ignore-not-found >/dev/null 2>&1 || true; fi
   echo "Second-cluster example removed from Vault and cluster 2"
 }
 

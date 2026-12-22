@@ -45,6 +45,7 @@ if [ "$DB_DEMO" = on ]; then
         secretKey: password'
 fi
 export VAULT_NAMESPACE_LINE STATIC_DB_OBJECT
+export LEDGER_KV_DATA_PATH="$KV_MOUNT/data/$(kv_path payments payments-ledger)"
 perl -pe 's/\$\{(\w+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$ROOT/apps/payments/extras/csi-ledger.yaml.tmpl" | kubectl apply -f -
 [ "$DB_DEMO" = on ] && kubectl apply -f "$ROOT/apps/payments/extras/db-ledger.yaml"
 

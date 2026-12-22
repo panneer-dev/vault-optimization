@@ -9,17 +9,16 @@ before="$(vault read -format=json sys/internal/counters/activity/monthly | jq '.
 kubectl -n payments scale deploy/payments-api --replicas=5
 
 # New microservice payments-reports: policy, role, secret, manifests (same pattern as the others).
-vault kv put kv/poc/payments/payments-reports DB_USER=payments_reports_user DB_PASSWORD="$(openssl rand -hex 12)" SECRET_VERSION=1
-vault policy write payments-payments-reports - <<POL
-path "kv/data/poc/payments/payments-reports" { capabilities = ["read"] }
-POL
+vault kv put "$KV_MOUNT/$(kv_path payments payments-reports)" DB_USER=payments_reports_user DB_PASSWORD="$(openssl rand -hex 12)" SECRET_VERSION=1
+kv_policy payments payments-reports | vault policy write payments-payments-reports -
 vault write auth/jwt-k8s/role/payments-reports - <<JSON
 {"role_type":"jwt","bound_audiences":["vault"],"user_claim":"/kubernetes.io/namespace","user_claim_json_pointer":true,
  "bound_claims":{"/kubernetes.io/namespace":"payments","/kubernetes.io/serviceaccount/name":"payments-reports"},
  "claim_mappings":{"/kubernetes.io/serviceaccount/name":"service_account","/kubernetes.io/namespace":"app_namespace"},
  "token_policies":["payments-payments-reports"],"token_ttl":"1h"}
 JSON
-sed 's/payments-notifier/payments-reports/g' "$ROOT/apps/payments/04-payments-notifier.yaml" | kubectl apply -f -
+sed 's/payments-notifier/payments-reports/g' "$ROOT/apps/payments/04-payments-notifier.yaml" > "${TMPDIR:-/tmp}/04-payments-reports.yaml"
+render_app payments "${TMPDIR:-/tmp}/04-payments-reports.yaml" | kubectl apply -f -
 cat <<YAML | kubectl apply -f -
 apiVersion: secrets.hashicorp.com/v1beta1
 kind: VaultAuth

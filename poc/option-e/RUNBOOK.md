@@ -238,14 +238,16 @@ How it maps:
 Run after step 4 and, for the full picture, after `scripts/09-multi-env.sh`. A second Apple container
 cluster (`vso-poc-2`, location **us-west**, control plane only, about 4 GB more memory) runs
 `payments-api` (appno1) and `orders-api` (appno2) in dev (`payments`, `orders`) and in qa, test and perf
-(`payments-qa`, ...). Both clusters use the first cluster's Vault. The test logs in from every
-location and environment and checks that Vault sees **2 clients**, one per application.
+(`payments-qa`, ...), with the same namespace names as cluster 1. This follows the platform standard:
+**one JWT mount per environment, trusting the clusters of every location**. No mount is added for the
+second cluster. The test logs in from every location and environment and checks that Vault sees
+**2 clients**, one per application.
 
 ```bash
 scripts/10-second-cluster.sh check     # first: can another VM reach Vault with your VPN on? (no cluster 2 needed)
-scripts/10-second-cluster.sh create    # cluster 2 with Calico, VSO pointed at http://<cluster-1 node>:30820
-scripts/10-second-cluster.sh test      # mounts, aliases, roles, secrets for us-west, deploy, combined check
-scripts/04-license-report.sh           # every mount of an app shares its client_id; TOTAL unique clients 2
+scripts/10-second-cluster.sh create    # cluster 2 with Calico and its own token issuer, VSO pointed at http://<cluster-1 node>:30820
+scripts/10-second-cluster.sh test      # cluster 2's keys on every env mount, us-west roles and secrets, deploy, combined check
+scripts/04-license-report.sh           # every alias of an app shares its client_id; TOTAL unique clients 2
 container exec vso-poc-2 kubectl get vaultstaticsecret,secret -n payments-qa
 ```
 
@@ -253,30 +255,35 @@ Expected end of `test`:
 
 ```
 Logins by location and environment (entity = billable client):
-  location env   app_no  service          mount            entity
-  us-east  dev   appno1  payments-api     jwt-k8s          5c1e...
-  us-east  qa    appno1  payments-api     jwt-k8s-qa       5c1e...
-  us-west  dev   appno1  payments-api     jwt-k8s-c2       5c1e...
-  us-west  perf  appno2  orders-api       jwt-k8s-c2-perf  9a07...
+  location env   app_no  service          mount         entity
+  us-east  dev   appno1  payments-api     jwt-k8s       5c1e...
+  us-east  qa    appno1  payments-api     jwt-k8s-qa    5c1e...
+  us-west  dev   appno1  payments-api     jwt-k8s       5c1e...
+  us-west  perf  appno2  orders-api       jwt-k8s-perf  9a07...
   ...
-Combined: 16 logins across 2 location(s) x 4 environment(s) -> 2 distinct entities (apps: 2)
+Combined: 16 logins, 2 location(s) x 4 environment(s), 4 mount(s) -> 2 distinct entities (apps: 2)
 PASS  2 locations x 4 environments = 2 clients (one per application)
 ```
 
 How it maps:
 
-| Piece | us-east (cluster 1) | us-west (cluster 2) |
+| Piece | Value | Per |
 |---|---|---|
-| JWT mounts | `jwt-k8s` (dev), `jwt-k8s-qa`, `jwt-k8s-test`, `jwt-k8s-perf` | `jwt-k8s-c2` (dev), `jwt-k8s-c2-qa`, `jwt-k8s-c2-test`, `jwt-k8s-c2-perf` (cluster 2's keys uploaded) |
-| Aliases on `app-payments` | `payments`, `payments-qa`, ... (one per mount) | the same names, on cluster 2's mounts |
-| Role `payments-api` | per mount, bound to that namespace + SA | the same, on cluster 2's mounts |
-| Secret | `secret/testorg/us-east/<env>/appno1/payments-api` | `secret/testorg/us-west/<env>/appno1/payments-api` |
-| Policy | `payments-payments-api` (dev), `payments-payments-api-<env>` | `payments-payments-api-<env>-us-west` |
-| Billable client | `app-payments` | `app-payments` (the same entity) |
+| JWT mounts | `jwt-k8s` (dev), `jwt-k8s-qa`, `jwt-k8s-test`, `jwt-k8s-perf` | environment. Each holds the signing keys of both clusters |
+| Namespaces | `payments`, `payments-qa`, ... | application and environment, the same name in every location |
+| Aliases on `app-payments` | `payments` on `jwt-k8s`, `payments-qa` on `jwt-k8s-qa`, ... (4) | environment. Shared by both locations |
+| Token issuer | cluster 1 keeps its own, cluster 2 `https://us-west.vso-poc-2.cluster.local` | location (`create` sets it) |
+| Roles on each mount | `payments-api` (us-east), `payments-api-us-west` | microservice and location, bound to namespace, service account and `iss` |
+| Secrets | `secret/testorg/us-east/<env>/appno1/payments-api`, `secret/testorg/us-west/<env>/appno1/payments-api` | microservice, environment and location |
+| Policies | `payments-payments-api[-<env>]` (us-east), `payments-payments-api-<env>-us-west` | microservice, environment and location |
+| Billable client | `app-payments` | application |
 
-The other checks: secrets sync in cluster 2, a cluster 2 token is refused on cluster 1's mount and
-cannot read a us-east secret, an update of a us-west secret reaches cluster 2 only, and the number
-of Option E client entities does not change. Settings: `CLUSTER2_DC=us-west`, `CLUSTER2_ENVS="qa test perf"`.
+Location is enforced on the shared mount by the token issuer. Both clusters' keys are on the mount,
+so the role decides: a us-west token is refused by a us-east role, and a us-east token is refused by a
+us-west role. A us-west token cannot read a us-east secret. The test checks all three. It also checks
+that an update of a us-west secret reaches cluster 2 only, and that the number of Option E client
+entities does not change. The mounts switch from OIDC discovery to uploaded keys, because Vault cannot
+reach cluster 2's API server. Settings: `CLUSTER2_DC=us-west`, `CLUSTER2_ISSUER`, `CLUSTER2_ENVS="qa test perf"`.
 
 **VPN.** Cluster 2 reaches Vault VM to VM over Apple container's network, through a NodePort
 (`vault-nodeport`, 30820) on cluster 1's node address. Run `check` first, with the VPN on as you normally
@@ -287,10 +294,12 @@ service-account tokens, logs in from the Mac, and checks the entity and the clie
 secret sync in cluster 2 is skipped. Apple container also needs macOS 26 for one VM to reach another.
 
 Notes:
-* After `scripts/reset-vault.sh`, run `scripts/10-second-cluster.sh test` again, which recreates the mount, and
+* Re-running `vault/02-option-e-jwt.sh` or `scripts/09-multi-env.sh` puts the mounts back on cluster 1's keys
+  only. Run `scripts/10-second-cluster.sh test` again afterwards.
+* After `scripts/reset-vault.sh`, run `scripts/10-second-cluster.sh test` again, which recreates the mounts, and
   restart VSO in cluster 2: `container exec vso-poc-2 kubectl -n vault-secrets-operator-system rollout restart deploy`.
 * If cluster 2 is recreated, run `test` again, because its signing keys change.
-* Remove it with `scripts/10-second-cluster.sh delete` (Vault mount, NodePort and cluster 2), or `clean` to keep the cluster.
+* Remove it with `scripts/10-second-cluster.sh delete` (us-west roles, policies and secrets, cluster 2's keys on the mounts, NodePort and cluster 2), or `clean` to keep the cluster.
 * With `test-ent` / `external-ent`, cluster 2's VSO uses `VAULT_ADDR_IN_CLUSTER`, like cluster 1, and no NodePort is created.
 
 ## 5. Clean up Option E

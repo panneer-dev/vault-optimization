@@ -47,7 +47,8 @@ if ! jq -e -s 'map(select(.mount_path | test("jwt-k8s|kubernetes"))) | length > 
 fi
 
 # Option E mounts: jwt-k8s, one jwt-k8s-<env> per environment (scripts/09-multi-env.sh), and
-# jwt-k8s-c2[-<env>] for the second cluster (scripts/10-second-cluster.sh).
+# jwt-k8s-xns for another namespace of an app (scripts/08-cross-namespace.sh). The second cluster
+# (scripts/10-second-cluster.sh) adds its keys to these mounts, not new mounts.
 # jwt-k8s-svc is the Option D JWT mount.
 JQ_DEFS='def isE: (.mount_path | test("jwt-k8s(-[a-z0-9-]+)?/$")) and ((.mount_path | test("jwt-k8s-svc/$")) | not);
          def app: (.entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name);'

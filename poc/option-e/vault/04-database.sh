@@ -26,12 +26,11 @@ vault write database/static-roles/payments-ledger-static \
   db_name=poc-postgres username=ledger_static rotation_period=60s
 
 # payments-ledger: its own KV path (as in vault/01-base.sh) plus its database paths.
-vault policy write payments-payments-ledger - <<'POL'
-path "kv/data/poc/payments/payments-ledger" { capabilities = ["read"] }
-path "kv/metadata/poc/payments/payments-ledger" { capabilities = ["read"] }
+{ kv_policy payments payments-ledger; cat <<'POL'
 path "database/creds/payments-ledger" { capabilities = ["read"] }
 path "database/static-creds/payments-ledger-static" { capabilities = ["read"] }
 path "sys/leases/renew" { capabilities = ["update"] }
 path "sys/leases/revoke" { capabilities = ["update"] }
 POL
+} | vault policy write payments-payments-ledger -
 vault read -format=json database/static-creds/payments-ledger-static | jq '{username: .data.username, ttl: .data.ttl, rotation_period: .data.rotation_period}'

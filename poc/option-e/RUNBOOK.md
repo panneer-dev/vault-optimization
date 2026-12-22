@@ -61,6 +61,30 @@ If it fails:
 * "Vault is not installed in the cluster": run step 1.
 * "Vault does not answer": `scripts/forward.sh vault vault 8200`.
 
+### KV path layout
+
+Secrets follow `secret/<org>/<location>/<environment>/<application number>/<service>`, with the
+environment before the application:
+
+| Level | POC value | Set in |
+|---|---|---|
+| KV mount | `secret` | `KV_MOUNT` |
+| Organisation | `testorg` | `KV_ORG` |
+| Location (datacenter / region) | `us-east` (cluster 1), `us-west` (second cluster) | `KV_DC` |
+| Environment | `dev` (base namespaces), `qa`, `test`, `perf` | `KV_ENV`, `scripts/09-multi-env.sh` |
+| Application number | `appno1` = payments, `appno2` = orders | `apps/app-numbers.txt` |
+| Service | `payments-api`, ... | `KV_LEAF=service` (default) |
+
+Example: `secret/testorg/us-east/dev/appno1/payments-api`. The defaults are in `vault/00-env.sh`, and
+the app manifests get `${KV_MOUNT}` / `${KV_PATH}` filled in when deployed.
+
+* The path does not change the client count. Vault counts the entity that logs in (one per
+  application), not paths: 2 applications are 2 clients, whatever the depth.
+* `KV_LEAF=app` stops the path at the application number (`secret/testorg/us-east/dev/appno1`).
+  Every microservice of the app then reads the same secret, because Vault policies cannot restrict
+  single keys within one secret. Each service keeps its own role and policy, but test TC-03b's
+  sibling check is skipped. Set it before `vault/01-base.sh` and keep it set for the deploy and test scripts.
+
 ## 3. Sample apps on Option E
 
 ```bash
@@ -92,7 +116,7 @@ There is no per-microservice mapping to the application. The application is the 
 | Entity `app-<app>` with alias `<app>` on `jwt-k8s` | `vault/02-option-e-jwt.sh`, entity loop | once per app |
 | `user_claim = /kubernetes.io/namespace` on every role, so every login from the namespace resolves to alias `<app>` | `vault/02-option-e-jwt.sh`, role JSON | every role |
 | Role `<service>`: `bound_claims` namespace + service account, `token_policies = <app>-<service>` | `vault/02-option-e-jwt.sh` | per microservice |
-| Policy `<app>-<service>` on `kv/data/poc/<app>/<service>` | `vault/01-base.sh` | per microservice |
+| Policy `<app>-<service>` on `secret/data/testorg/us-east/dev/<app number>/<service>` | `vault/01-base.sh` | per microservice |
 | ServiceAccount, VaultStaticSecret, Deployment | `apps/<app>/0N-<service>.yaml` | per microservice |
 | VaultAuth (role and service account) | `apps/<app>/auth-option-e.yaml` | per microservice |
 | The list the scripts loop over | `apps/apps.txt` | per microservice |
@@ -144,47 +168,107 @@ scripts/07-csi-dynamic-tests.sh    # TC-14 to TC-18
 * Run `vault/04-database.sh` again after `vault/01-base.sh`: the base script rewrites the
   `payments-payments-ledger` policy without the database paths.
 
-## Optional: the same 2 clients across dev, qa, uat and perf (Option E)
+## Optional: the same 2 clients across dev, qa, test and perf (Option E)
 
-Run after step 4. It deploys `payments-api` and `orders-api` into `payments-dev`, `payments-qa`,
-`payments-uat`, `payments-perf`, `orders-dev`, ... (8 namespaces) and checks that Vault still counts
-**2 clients**, one per application.
+Run after step 4. The base namespaces `payments` and `orders` are the dev environment. This adds
+`payments-api` and `orders-api` in `payments-qa`, `payments-test`, `payments-perf`, `orders-qa`, ...
+(6 namespaces) and checks that Vault still counts **2 clients**, one per application.
 
 ```bash
-scripts/09-multi-env.sh            # mounts, aliases, policies, roles, 8 namespaces, then the checks
+scripts/09-multi-env.sh            # mounts, aliases, policies, roles, 6 namespaces, then the checks
 scripts/04-license-report.sh       # one row per alias; summary counts unique clients per app
 # Expected summary (Option E only):
 #   application  option_E_clients  aliases_seen
-#   orders       1                 orders,orders-dev,orders-perf,orders-qa,orders-uat
-#   payments     1                 payments,payments-dev,payments-perf,payments-qa,payments-uat
+#   orders       1                 orders,orders-perf,orders-qa,orders-test
+#   payments     1                 payments,payments-perf,payments-qa,payments-test
 #   TOTAL unique clients 2
 v read -format=json identity/entity/name/app-payments | jq -r '.data.aliases[] | "\(.mount_path) \(.name)"'
 ```
 
-Optional settings: `ENVS="dev qa"` for fewer environments, `SERVICES="payments:payments-api payments:payments-ledger orders:orders-api"`
+Optional settings: `ENVS="qa"` for fewer environments, `SERVICES="payments:payments-api payments:payments-ledger orders:orders-api"`
 for more services per environment.
 
 How it maps:
 
 | Piece | Per | Example |
 |---|---|---|
-| JWT auth mount | environment | `jwt-k8s-dev`, `jwt-k8s-qa`, `jwt-k8s-uat`, `jwt-k8s-perf` (same cluster keys) |
+| JWT auth mount | environment | `jwt-k8s` (dev, the base namespaces), `jwt-k8s-qa`, `jwt-k8s-test`, `jwt-k8s-perf` (same cluster keys) |
 | Entity (the billable client) | application | `app-payments`, `app-orders`: created once in step 2 |
-| Alias on the entity | application, per environment mount | `payments-dev` on `jwt-k8s-dev` -> `app-payments` |
-| Role | microservice, per environment | `auth/jwt-k8s-dev/role/payments-api`, bound to namespace `payments-dev` and its service account |
-| Policy and KV path | microservice, per environment | `payments-payments-api-dev` reads `kv/poc/dev/payments/payments-api` |
+| Alias on the entity | application, per environment mount | `payments-qa` on `jwt-k8s-qa` -> `app-payments` |
+| Role | microservice, per environment | `auth/jwt-k8s-qa/role/payments-api`, bound to namespace `payments-qa` and its service account |
+| Policy and KV path | microservice, per environment | `payments-payments-api-qa` reads `secret/testorg/us-east/qa/appno1/payments-api` |
 
-* **Why a mount per environment.** Roles use `user_claim` = namespace, so a login from `payments-dev`
-  needs an alias named `payments-dev`. An entity can have only one alias per auth mount, and
+* **Why a mount per environment.** Roles use `user_claim` = namespace, so a login from `payments-qa`
+  needs an alias named `payments-qa`. An entity can have only one alias per auth mount, and
   `app-payments` already has `payments` on `jwt-k8s`. On that one mount, Vault would create a new entity per
   environment namespace: 2 apps x 4 environments = 8 clients. With one mount per environment, each
   app entity gets one alias per mount, and Vault counts an entity once whichever alias logs in.
-* **Isolation still holds.** The script checks that a `payments-dev` token is refused by the `perf` role
-  and cannot read `kv/poc/perf/...`.
+* **Isolation still holds.** The script checks that a `payments-qa` token is refused by the `perf` role
+  and cannot read `secret/testorg/us-east/perf/...`.
 * **Real environments.** If each environment is its own cluster, each cluster has its own JWT mount
   anyway (different signing keys), and the app entity gets one alias per cluster mount, with the same
   result. This only holds within one Vault: separate prod and non-prod Vaults count their clients separately.
 * Remove it with `scripts/09-multi-env.sh clean` (also part of step 5).
+
+## Optional: a second cluster on the same Vault: 2 locations x 4 environments = 2 clients (Option E)
+
+Run after step 4 and, for the full picture, after `scripts/09-multi-env.sh`. A second Apple container
+cluster (`vso-poc-2`, location **us-west**, control plane only, about 4 GB more memory) runs
+`payments-api` (appno1) and `orders-api` (appno2) in dev (`payments`, `orders`) and in qa, test and perf
+(`payments-qa`, ...). Both clusters use the first cluster's Vault. The test logs in from every
+location and environment and checks that Vault sees **2 clients**, one per application.
+
+```bash
+scripts/10-second-cluster.sh check     # first: can another VM reach Vault with your VPN on? (no cluster 2 needed)
+scripts/10-second-cluster.sh create    # cluster 2 with Calico, VSO pointed at http://<cluster-1 node>:30820
+scripts/10-second-cluster.sh test      # mounts, aliases, roles, secrets for us-west, deploy, combined check
+scripts/04-license-report.sh           # every mount of an app shares its client_id; TOTAL unique clients 2
+container exec vso-poc-2 kubectl get vaultstaticsecret,secret -n payments-qa
+```
+
+Expected end of `test`:
+
+```
+Logins by location and environment (entity = billable client):
+  location env   app_no  service          mount            entity
+  us-east  dev   appno1  payments-api     jwt-k8s          5c1e...
+  us-east  qa    appno1  payments-api     jwt-k8s-qa       5c1e...
+  us-west  dev   appno1  payments-api     jwt-k8s-c2       5c1e...
+  us-west  perf  appno2  orders-api       jwt-k8s-c2-perf  9a07...
+  ...
+Combined: 16 logins across 2 location(s) x 4 environment(s) -> 2 distinct entities (apps: 2)
+PASS  2 locations x 4 environments = 2 clients (one per application)
+```
+
+How it maps:
+
+| Piece | us-east (cluster 1) | us-west (cluster 2) |
+|---|---|---|
+| JWT mounts | `jwt-k8s` (dev), `jwt-k8s-qa`, `jwt-k8s-test`, `jwt-k8s-perf` | `jwt-k8s-c2` (dev), `jwt-k8s-c2-qa`, `jwt-k8s-c2-test`, `jwt-k8s-c2-perf` (cluster 2's keys uploaded) |
+| Aliases on `app-payments` | `payments`, `payments-qa`, ... (one per mount) | the same names, on cluster 2's mounts |
+| Role `payments-api` | per mount, bound to that namespace + SA | the same, on cluster 2's mounts |
+| Secret | `secret/testorg/us-east/<env>/appno1/payments-api` | `secret/testorg/us-west/<env>/appno1/payments-api` |
+| Policy | `payments-payments-api` (dev), `payments-payments-api-<env>` | `payments-payments-api-<env>-us-west` |
+| Billable client | `app-payments` | `app-payments` (the same entity) |
+
+The other checks: secrets sync in cluster 2, a cluster 2 token is refused on cluster 1's mount and
+cannot read a us-east secret, an update of a us-west secret reaches cluster 2 only, and the number
+of Option E client entities does not change. Settings: `CLUSTER2_DC=us-west`, `CLUSTER2_ENVS="qa test perf"`.
+
+**VPN.** Cluster 2 reaches Vault VM to VM over Apple container's network, through a NodePort
+(`vault-nodeport`, 30820) on cluster 1's node address. Run `check` first, with the VPN on as you normally
+work. If it fails, run it once with the VPN off. If it passes only then, the VPN client blocks VM-to-VM traffic.
+You can still run `create` and `test`: `create` skips VSO in cluster 2, and `test` runs **identity-only**.
+Vault never has to reach cluster 2, because its keys are uploaded. So the script takes cluster 2's
+service-account tokens, logs in from the Mac, and checks the entity and the client count. Only the
+secret sync in cluster 2 is skipped. Apple container also needs macOS 26 for one VM to reach another.
+
+Notes:
+* After `scripts/reset-vault.sh`, run `scripts/10-second-cluster.sh test` again, which recreates the mount, and
+  restart VSO in cluster 2: `container exec vso-poc-2 kubectl -n vault-secrets-operator-system rollout restart deploy`.
+* If cluster 2 is recreated, run `test` again, because its signing keys change.
+* Remove it with `scripts/10-second-cluster.sh delete` (Vault mount, NodePort and cluster 2), or `clean` to keep the cluster.
+* With `test-ent` / `external-ent`, cluster 2's VSO uses `VAULT_ADDR_IN_CLUSTER`, like cluster 1, and no NodePort is created.
 
 ## 5. Clean up Option E
 
@@ -193,7 +277,8 @@ Option D gets its own clean count: remove the apps, reset Vault, and configure i
 ```bash
 cp -r report report-option-e       # keep the Option E report; report/ is overwritten by the next run
 scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets, scale-test payments-reports, Postgres
-scripts/09-multi-env.sh clean      # only if you ran the dev/qa/uat/perf example
+scripts/09-multi-env.sh clean      # only if you ran the qa/test/perf example
+scripts/10-second-cluster.sh clean # only if you ran the second-cluster example (delete also removes cluster 2)
 scripts/reset-vault.sh             # empty Vault, client counts at zero
 vault/01-base.sh
 vault/03-option-d.sh               # Option D only needs the base policies and the kubernetes mount

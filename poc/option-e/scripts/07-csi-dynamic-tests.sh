@@ -21,14 +21,15 @@ before_clients="$(clients)"
 entities_before="$(vault list -format=json identity/entity/id 2>/dev/null | jq length)"
 
 echo "== TC-14 secrets mounted as files, no Kubernetes Secret"
-want="$(vault kv get -field=DB_PASSWORD kv/poc/payments/payments-ledger)"
+LEDGER_KV="$KV_MOUNT/$(kv_path payments payments-ledger)"
+want="$(vault kv get -field=DB_PASSWORD "$LEDGER_KV")"
 [ -n "$want" ] && [ "$(csi_file DB_PASSWORD)" = "$want" ] && ok "DB_PASSWORD file matches Vault" || bad "DB_PASSWORD file does not match Vault"
 if kubectl -n payments get secret -o name | grep -qi csi; then bad "a Kubernetes Secret was created for the CSI mount"; else ok "no Kubernetes Secret for the CSI mount (syncSecret off)"; fi
 pod_before="$(kubectl -n payments get pod -l app.kubernetes.io/name=payments-ledger-csi -o jsonpath='{.items[0].metadata.name}')"
 
 echo "== TC-15 KV rotation reaches the file (driver polls every 30s)"
 v="$(( $(csi_file SECRET_VERSION || echo 1) + 1 ))"
-vault kv patch kv/poc/payments/payments-ledger SECRET_VERSION="$v" >/dev/null
+vault kv patch "$LEDGER_KV" SECRET_VERSION="$v" >/dev/null
 for i in $(seq 1 12); do [ "$(csi_file SECRET_VERSION)" = "$v" ] && break; sleep 10; done
 [ "$(csi_file SECRET_VERSION)" = "$v" ] && ok "file shows SECRET_VERSION=$v" || bad "file still at $(csi_file SECRET_VERSION) after 2 minutes"
 pod_after="$(kubectl -n payments get pod -l app.kubernetes.io/name=payments-ledger-csi -o jsonpath='{.items[0].metadata.name}')"

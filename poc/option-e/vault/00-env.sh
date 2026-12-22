@@ -7,6 +7,36 @@ export POC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 # kubectl/helm access to the cluster (KUBE_ACCESS=exec by default: run inside the node).
 . "$POC_ROOT/lib/kube-access.sh"
 export APPS_FILE="$POC_ROOT/apps/apps.txt"   # lines of "<app> <microservice>"
+
+# KV layout: <KV_MOUNT>/<org>/<datacenter>/<environment>/<application number>/<service>
+#   e.g. secret/testorg/us-east/dev/appno1/payments-api. The environment comes before the application.
+#   KV_LEAF=service (default): one path per microservice, so each policy reads only its own path.
+#   KV_LEAF=app:               the path ends at the application number, one secret per application
+#                              shared by its microservices (each still has its own role and policy,
+#                              but they all read the same secret).
+# Path depth does not change the Vault client count: clients are counted per entity (per app).
+# Application numbers: apps/app-numbers.txt ("<app> <number>"); an app not listed uses its name.
+export KV_MOUNT="${KV_MOUNT:-secret}" KV_ORG="${KV_ORG:-testorg}" KV_DC="${KV_DC:-us-east}" KV_ENV="${KV_ENV:-dev}" KV_LEAF="${KV_LEAF:-service}"
+export APP_NUMBERS_FILE="$POC_ROOT/apps/app-numbers.txt"
+app_no() { awk -v a="$1" '$1==a {print $2; f=1; exit} END {if (!f) print a}' "$APP_NUMBERS_FILE" 2>/dev/null || echo "$1"; }
+# kv_path APP SVC [ENV] [DC]: the secret's path under KV_MOUNT (no data/ prefix).
+kv_path() {
+  local p="$KV_ORG/${4:-$KV_DC}/${3:-$KV_ENV}/$(app_no "$1")"
+  if [ "$KV_LEAF" = service ]; then p="$p/$2"; fi
+  echo "$p"
+}
+# kv_policy APP SVC [ENV] [DC]: HCL that reads exactly that path.
+kv_policy() {
+  local p; p="$(kv_path "$@")"
+  printf 'path "%s/data/%s" { capabilities = ["read"] }\npath "%s/metadata/%s" { capabilities = ["read"] }\n' "$KV_MOUNT" "$p" "$KV_MOUNT" "$p"
+}
+# render_app APP FILE: an app manifest with ${KV_MOUNT} and ${KV_PATH} filled in. The service is the
+# file name without its 0N- prefix (apps/<app>/0N-<service>.yaml).
+render_app() {
+  local svc; svc="$(basename "$2" .yaml)"; svc="${svc#0[0-9]-}"
+  KV_PATH="$(kv_path "$1" "$svc")" perl -pe 's/\$\{(KV_MOUNT|KV_PATH)\}/$ENV{$1}/g' "$2"
+}
+export -f app_no kv_path kv_policy render_app 2>/dev/null || true
 export VAULT_TARGET="${VAULT_TARGET:-local-oss}"
 _profile="$POC_ROOT/config/targets/$VAULT_TARGET.env"
 [ -f "$_profile" ] || { echo "Unknown VAULT_TARGET $VAULT_TARGET (see config/targets/)" >&2; return 1 2>/dev/null || exit 1; }

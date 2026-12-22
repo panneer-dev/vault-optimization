@@ -46,9 +46,10 @@ if ! jq -e -s 'map(select(.mount_path | test("jwt-k8s|kubernetes"))) | length > 
   done
 fi
 
-# Option E mounts: jwt-k8s, plus one jwt-k8s-<env> per environment (scripts/09-multi-env.sh).
+# Option E mounts: jwt-k8s, one jwt-k8s-<env> per environment (scripts/09-multi-env.sh), and
+# jwt-k8s-c2[-<env>] for the second cluster (scripts/10-second-cluster.sh).
 # jwt-k8s-svc is the Option D JWT mount.
-JQ_DEFS='def isE: (.mount_path | test("jwt-k8s(-[a-z0-9]+)?/$")) and ((.mount_path | test("jwt-k8s-svc/$")) | not);
+JQ_DEFS='def isE: (.mount_path | test("jwt-k8s(-[a-z0-9-]+)?/$")) and ((.mount_path | test("jwt-k8s-svc/$")) | not);
          def app: (.entity_metadata.app // .entity_alias_metadata.service_account_namespace // .entity_alias_name);'
 # One row per client and alias. Option E rows carry the app entity name and the alias (the
 # namespace, so the environment shows); Option D rows carry the service account from alias metadata.
@@ -90,10 +91,10 @@ jq -r -s '
     { app: .auth.metadata.app_namespace,
       svc: (.auth.metadata.service_account // .auth.metadata.role),
       login: ((.request.path // "") | test("^auth/.*/login$")),
-      read:  ((.request.path // "") | startswith("kv/data/")) } ]
+      read:  ((.request.path // "") | startswith($kvm + "/data/")) } ]
   | group_by([.app,.svc]) | .[] |
     [ .[0].app, .[0].svc, ([.[]|select(.login)]|length), ([.[]|select(.read)]|length) ]
-  | @tsv' "$OUT/audit.log" \
+  | @tsv' --arg kvm "$KV_MOUNT" "$OUT/audit.log" \
   | (echo -e "application\tmicroservice\tlogins\tsecret_reads"; cat) | tee "$OUT/usage-per-microservice.tsv" | column -t
 
 echo

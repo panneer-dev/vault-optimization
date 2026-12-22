@@ -85,6 +85,7 @@ Then open http://127.0.0.1:8080 and log in as `admin`.
 ## Differences from production
 
 - **One cluster.** The sync script takes signing keys from the cluster kubectl reaches. In production it reads every `inventory/clusters/*.json` cluster and writes the full key list (`jwt_validation_pubkeys`) to every environment mount, or uses `jwks_pairs` if Vault can reach the clusters. It also leaves the mount's `bound_issuer` unset, since it takes one value; each role binds its own location's issuers instead.
+- **Distinct issuers.** The location gate binds each role to the `iss` claim, so every cluster needs its own service-account issuer (kube-apiserver `--service-account-issuer`). Clusters left on the default `https://kubernetes.default.svc.cluster.local` can't be told apart; the POC (PR 24) makes the same point.
 - **One location.** us-west is a placeholder cluster file, so its roles exist but no real us-west pod logs in. The real check is the POC's second cluster (PR 20).
 - **Git.** The in-cluster Git server stands in for your Git host. `20-publish.sh` stands in for a merged pull request.
 - **Secret values.** The lab seeds sample secret values. In production, values come from the onboarding automation or the app's CI, not from personal logins (each personal login is a client).

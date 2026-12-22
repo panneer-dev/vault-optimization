@@ -1,10 +1,10 @@
 {
   "app": "billing",
+  "number": "appno3",
   "owner": "team-billing",
-  "environments": ["dev", "qa"],
+  "environments": ["dev", "qa", "test", "perf"],
   "services": [
-    {"name": "billing-api",     "secrets": [{"name": "billing-api-db",     "path": "billing/billing-api/db"}]},
-    {"name": "billing-invoice", "secrets": [{"name": "billing-invoice-db", "path": "billing/billing-invoice/db"},
-                                            {"name": "billing-invoice-smtp", "path": "billing/billing-invoice/smtp"}]}
+    {"name": "billing-api"},
+    {"name": "billing-invoice"}
   ]
 }

@@ -2,15 +2,17 @@
 app: ""
 owner: ""
 environments: []      # non-prod: one namespace per environment, <app>-<env>; prod: one namespace, <app>
-services: []          # [{name, secrets: [{name, path}]}]
+number: ""            # application number used in secret paths (appno1, ...); empty = the app name
+services: []          # [{name}]: one service account, role, policy and secret (<name>-secrets) each
 
 # Set per cluster by the ApplicationSet, from the Argo CD cluster secret's labels.
 vaultTier: nonprod    # prod | nonprod
 cluster: ""
+location: ""          # us-east, us-west, ... from the cluster's "location" label
 
-mount: jwt-gitops     # the JWT auth mount the Vault sync pipeline manages
-kvMount: kv
-kvPrefix: gitops      # secrets live at <kvMount>/<kvPrefix>/<env>/<secret path>
+mount: jwt-gitops     # prod mount; non-prod logs in through <mount>-<env>, one per environment
+kvMount: secret
+org: testorg          # secret at <kvMount>/<org>/<location>/<env>/<app number>/<service>, as in the POC
 refreshAfter: 30s
 
 # POC only: a stand-in Deployment per microservice that prints its secret, so VSO has a restart target.

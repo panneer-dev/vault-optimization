@@ -1,0 +1,8 @@
+{
+  "cluster": "west-placeholder",
+  "vault": "nonprod",
+  "location": "us-west",
+  "server": "https://west-placeholder.example.invalid",
+  "issuer": "https://west-placeholder.example.invalid",
+  "_note": "Lab stand-in for a us-west non-prod cluster. Not registered with Argo CD; it only makes the sync create us-west roles, so the check can show a us-east token is refused by them."
+}

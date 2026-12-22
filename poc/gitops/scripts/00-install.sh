@@ -26,7 +26,7 @@ subst "$R/platform/git-server.yaml" | kubectl apply -f -
 kubectl -n argocd rollout status deploy/gitops-git --timeout=180s
 "$R/scripts/20-publish.sh"
 
-echo "== Admission policy: a VaultAuth may only use its own namespace's role on $GITOPS_MOUNT"
+echo "== Admission policy: a VaultAuth may only use its own environment's mount and its own role"
 kubectl apply -f "$R/policy/vaultauth-shape.yaml"
 
 echo "== Register the clusters from inventory/clusters (the lab: Argo CD's own cluster)"
@@ -39,7 +39,7 @@ kind: Secret
 metadata:
   name: cluster-$name
   namespace: argocd
-  labels: {argocd.argoproj.io/secret-type: cluster, vault-tier: $tier, region: $(jq -r .region "$f")}
+  labels: {argocd.argoproj.io/secret-type: cluster, vault-tier: $tier, location: $(jq -r .location "$f")}
 stringData:
   name: $name
   server: $server

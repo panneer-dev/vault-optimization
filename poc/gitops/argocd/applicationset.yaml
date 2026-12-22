@@ -1,6 +1,6 @@
 # One Argo CD application per app per cluster: every cluster registered with a vault-tier label
 # (prod or nonprod) x every inventory/apps/*.json file. Each renders charts/app-secrets with the
-# app's file as its values and the cluster's tier as a parameter.
+# app's file as its values and the cluster's tier and location as parameters.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -38,6 +38,7 @@ spec:
           parameters:
             - {name: vaultTier, value: '{{index .metadata.labels "vault-tier"}}'}
             - {name: cluster, value: '{{.name}}'}
+            - {name: location, value: '{{index .metadata.labels "location"}}'
       destination:
         server: '{{.server}}'
         namespace: default    # every object in the chart names its own namespace

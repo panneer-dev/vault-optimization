@@ -1,0 +1,78 @@
+# keycloak-server: Keycloak (open source login server, Apache 2.0 licence), the stock image. It reads
+# only plain Kubernetes Secrets: VSO syncs them from this service's own Vault path.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak-server
+  namespace: keycloak
+  labels: {app.kubernetes.io/part-of: keycloak, app.kubernetes.io/name: keycloak-server}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: keycloak-server
+  namespace: keycloak
+spec:
+  vaultAuthRef: keycloak-server
+  mount: ${KV_MOUNT}                  # filled in by render_app (vault/00-env.sh)
+  type: kv-v2
+  path: ${KV_PATH}                    # <org>/<datacenter>/<env>/<app number>/<service>
+  refreshAfter: 30s
+  hmacSecretData: true
+  destination:
+    name: keycloak-server-secrets
+    create: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: keycloak-server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak-server
+  namespace: keycloak
+  labels: {app.kubernetes.io/part-of: keycloak, app.kubernetes.io/name: keycloak-server}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: keycloak-server}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: keycloak, app.kubernetes.io/name: keycloak-server}
+    spec:
+      serviceAccountName: keycloak-server
+      automountServiceAccountToken: false     # the app never talks to Kubernetes or Vault
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: keycloak
+          image: docker.io/keycloak/keycloak:26.8.4
+          imagePullPolicy: IfNotPresent
+          args: ["start"]
+          env:
+            - {name: KC_DB, value: "postgres"}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://keycloak-db:5432/keycloak"}
+            - {name: KC_DB_USERNAME, valueFrom: {secretKeyRef: {name: keycloak-server-secrets, key: DB_USER}}}
+            - {name: KC_DB_PASSWORD, valueFrom: {secretKeyRef: {name: keycloak-server-secrets, key: DB_PASSWORD}}}
+            # Used only on the first start, when Keycloak has no admin yet.
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, valueFrom: {secretKeyRef: {name: keycloak-server-secrets, key: ADMIN_USER}}}
+            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: keycloak-server-secrets, key: ADMIN_PASSWORD}}}
+            # POC only: plain HTTP and any host name. Use TLS and a fixed host name for a real install.
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_HOSTNAME_STRICT, value: "false"}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_CACHE, value: "local"}
+          ports: [{containerPort: 8080}, {containerPort: 9000}]
+          startupProbe: {httpGet: {path: /health/ready, port: 9000}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /health/ready, port: 9000}, periodSeconds: 5}         # checks the database
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 200m, memory: 512Mi}, limits: {memory: 1Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-server
+  namespace: keycloak
+spec:
+  selector: {app.kubernetes.io/name: keycloak-server}
+  ports: [{port: 8080, targetPort: 8080}]

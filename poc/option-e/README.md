@@ -12,6 +12,10 @@ microservice) so both licence models can be compared on one Vault.
 
 Expected licence result: Option E = 2 clients, Option D = 7 clients.
 
+Two real applications can run next to them on Option E, for 2 more clients: **Gitea** (gitea-web, gitea-db,
+gitea-redis) and **Keycloak** (keycloak-server, keycloak-db), on their stock images. See
+`scripts/12-real-apps.sh` and "Optional: two real apps" in [RUNBOOK.md](RUNBOOK.md).
+
 ## Layout
 
 ```
@@ -23,6 +27,7 @@ vault/                     Vault setup: base (audit, counters, KV, policies), Op
                            (Kubernetes auth locally, JWT keyed by service-account UID on external Vaults)
 apps/                      per-app manifests: ServiceAccount + VaultStaticSecret + Deployment per microservice,
                            plus auth-option-e.yaml / auth-option-d.yaml (one VaultAuth per microservice)
+apps/real/                 Gitea and Keycloak (scripts/12-real-apps.sh)
 scripts/                   create lab, deploy apps, automated tests, scale test, licence report, cleanup
 ```
 

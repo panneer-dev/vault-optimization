@@ -13,13 +13,14 @@ microservice) so both licence models can be compared on one Vault.
 Expected licence result: Option E = 2 clients, Option D = 7 clients.
 
 Two real applications can run next to them on Option E, for 2 more clients: **Gitea** (gitea-web, gitea-db,
-gitea-redis) and **Keycloak** (keycloak-server, keycloak-db), on their stock images. See
+gitea-redis) and **Keycloak** (keycloak-server, keycloak-db), on their stock images, with data on persistent volumes. See
 `scripts/12-real-apps.sh` and "Optional: two real apps" in [RUNBOOK.md](RUNBOOK.md).
 
 ## Layout
 
 ```
 platform/apple-container/  laptop cluster on Apple container + Calico, container exec API tunnel
+platform/local-storage/    local storage provisioner and storage class poc-local (scripts/install-storage.sh)
 platform/kind/             alternative kind cluster
 platform/                  OIDC discovery RBAC, Vault (Community default, Enterprise optional) and VSO helm values
 config/targets/            Vault target profiles: local-oss (default), local-ent, test-ent, external-ent
@@ -79,7 +80,7 @@ The node VMs cannot reach the internet (only the Mac can), so nothing is downloa
 | --- | --- |
 | helm binary | downloaded on the Mac from get.helm.sh into `~/.vso-poc/cache`, copied into every node with `container exec -i` |
 | Helm charts | `helm repo add` / `helm pull` run on the Mac; the `.tgz` is copied into the node and installed from the file |
-| Images | every image is pulled on the Mac (`container image pull`), saved and imported into each node with `ctr -n k8s.io images import` **before** the chart or manifest that uses it is applied: Calico (operator plus the images it deploys, listed by `operator --print-images=list`), Vault (Community or Enterprise), VSO, busybox and Redis. Chart images come from `helm template` with the POC values, app images from the manifests. Pull policies are `IfNotPresent`, so kubelet uses the imported copy. |
+| Images | every image is pulled on the Mac (`container image pull`), saved and imported into each node with `ctr -n k8s.io images import` **before** the chart or manifest that uses it is applied: Calico (operator plus the images it deploys, listed by `operator --print-images=list`), Vault (Community or Enterprise), VSO, busybox, Redis, the local storage provisioner, and the Gitea, Keycloak and Postgres images. Chart images come from `helm template` with the POC values, app images from the manifests. Pull policies are `IfNotPresent`, so kubelet uses the imported copy. |
 | Safety net | the cluster uses `--shared-image-store`, and an image relay runs during create, lab and deploy: a pod stuck in `ErrImagePull`/`ImagePullBackOff` gets its image pulled on the Mac and loaded, and the pod is recreated |
 
 ```bash
@@ -100,7 +101,7 @@ brew install socat jq helm                      # helm runs on the Mac to pull c
 brew tap hashicorp/tap && brew install hashicorp/tap/vault   # vault CLI (not in Homebrew core); optional for the local Vault:
                                                 # without it the scripts run the CLI inside the vault-0 pod
 platform/apple-container/install-cluster.sh kernel   # once per Mac: node kernel with VXLAN for Calico
-platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico (kubectl/helm inside the node)
+platform/apple-container/install-cluster.sh create   # cluster vso-poc + Calico + local storage (kubectl/helm inside the node)
 KUBE_ACCESS=tunnel platform/apple-container/install-cluster.sh create   # alternative: kubectl on the Mac via the tunnel
 ```
 

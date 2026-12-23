@@ -10,24 +10,32 @@
 #   scripts/12-real-apps.sh deploy     apply the manifests and wait until both apps are ready
 #   scripts/12-real-apps.sh test       log in to both apps with the Vault passwords; isolation; client identity
 #   scripts/12-real-apps.sh rotate     change the Redis and Keycloak database passwords in Vault, then check
-#   scripts/12-real-apps.sh clean      remove both apps, their secrets, policies and roles
+#   scripts/12-real-apps.sh restart    write data, replace every pod, check that the data is still there
+#   scripts/12-real-apps.sh clean      remove both apps, their data, secrets, policies and roles
 #
 # IMAGE_REGISTRY=registry.example.com  pull the images from a mirror that keeps the same paths
 #                                      (docker.io/library/redis:7.4 -> registry.example.com/library/redis:7.4)
+# STORAGE_CLASS=<class>                storage class for the four volumes (default poc-local, which is
+#                                      installed if missing; platform/local-storage)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export POC_APPS_FILE="$ROOT/apps/real/apps.txt"
 . "$ROOT/vault/00-env.sh"
 APPS="gitea keycloak"
 MOUNT=jwt-k8s
+STORAGE_CLASS="${STORAGE_CLASS:-poc-local}"
 CMD="${1:-all}"
 
 [ "$KV_LEAF" = service ] || { echo "The real apps need KV_LEAF=service: their services hold different keys" >&2; exit 1; }
 p_of() { echo "$KV_MOUNT/$(kv_path "$1" "$2")"; }
 rnd()  { openssl rand -hex 16; }
-images() { sed "s|image: docker.io/|image: ${IMAGE_REGISTRY:-docker.io}/|"; }
+fill() { sed "s|image: docker.io/|image: ${IMAGE_REGISTRY:-docker.io}/|; s|\${STORAGE_CLASS}|$STORAGE_CLASS|"; }
 
-do_images() { cat "$ROOT"/apps/real/*/0[1-9]-*.yaml | images | _images_in; }
+do_images() {   # the apps, plus the storage provisioner when it is the POC's own
+  local files=("$ROOT"/apps/real/*/0[1-9]-*.yaml)
+  [ "$STORAGE_CLASS" = poc-local ] && files+=("$ROOT/platform/local-storage/local-storage.yaml")
+  cat "${files[@]}" | fill | _images_in
+}
 
 # seed APP SVC key=value...: write a secret only if the path is empty. The databases keep the password
 # they were created with, so running this twice must not generate new ones.
@@ -72,15 +80,19 @@ with_ns() {
 do_deploy() {
   "$ROOT/scripts/preload-images.sh" real || echo "!! image preload failed; continuing (the image relay loads images pods get stuck on)" >&2
   relay_start; trap relay_stop EXIT
+  if ! kubectl get storageclass "$STORAGE_CLASS" >/dev/null 2>&1; then
+    [ "$STORAGE_CLASS" = poc-local ] || { echo "Storage class $STORAGE_CLASS does not exist in this cluster" >&2; exit 1; }
+    "$ROOT/scripts/install-storage.sh"
+  fi
   for app in $APPS; do
     kubectl apply -f "$ROOT/apps/real/$app/00-namespace.yaml"
     with_ns "$ROOT/apps/real/$app/auth-option-e.yaml" | kubectl apply -f -
-    for f in "$ROOT"/apps/real/"$app"/0[1-9]-*.yaml; do render_app "$app" "$f" | images | kubectl apply -f -; done
+    for f in "$ROOT"/apps/real/"$app"/0[1-9]-*.yaml; do render_app "$app" "$f" | fill | kubectl apply -f -; done
   done
   echo "Waiting for both applications (Keycloak's first start takes a minute or more)"
   while read -r app svc; do
     kubectl -n "$app" rollout status "deploy/$svc" --timeout=420s || {
-      kubectl -n "$app" get vaultstaticsecret,pods >&2
+      kubectl -n "$app" get vaultstaticsecret,pvc,pods >&2
       kubectl -n "$app" describe vaultstaticsecret "$svc" | tail -8 >&2
       exit 1; }
   done < "$APPS_FILE"
@@ -189,6 +201,43 @@ do_rotate() {
   result
 }
 
+gitea_api() { web -u "$(skey gitea gitea-web ADMIN_USER):$(skey gitea gitea-web ADMIN_PASSWORD)" "$@"; }
+gitea_file() { gitea_api "http://gitea-web:3000/api/v1/repos/$(skey gitea gitea-web ADMIN_USER)/storage-check/raw/proof.txt"; }
+kc_realm() {   # prints the internal ID of the realm storage-check
+  local kc=http://keycloak-server.keycloak.svc.cluster.local:8080 t
+  t="$(web -d grant_type=password -d client_id=admin-cli -d "username=$(skey keycloak keycloak-server ADMIN_USER)" \
+    -d "password=$(skey keycloak keycloak-server ADMIN_PASSWORD)" "$kc/realms/master/protocol/openid-connect/token" | jq -r .access_token)"
+  if [ "${1:-}" = create ]; then
+    web -o /dev/null -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -d '{"realm":"storage-check","enabled":true}' "$kc/admin/realms"
+  fi
+  web -H "Authorization: Bearer $t" "$kc/admin/realms/storage-check" | jq -r '.id // empty'
+}
+
+do_restart() {
+  local proof realm app svc
+  echo "== Volumes"
+  kubectl get pvc -n gitea; kubectl get pvc -n keycloak
+  echo "== Write data: a Git repository with a file, a Keycloak realm, a Redis key"
+  proof="$(rnd)"
+  gitea_api -o /dev/null -X DELETE "http://gitea-web:3000/api/v1/repos/$(skey gitea gitea-web ADMIN_USER)/storage-check"
+  gitea_api -o /dev/null -H 'Content-Type: application/json' -d '{"name":"storage-check","auto_init":true}' http://gitea-web:3000/api/v1/user/repos
+  gitea_api -o /dev/null -H 'Content-Type: application/json' -d "{\"message\":\"proof\",\"content\":\"$(printf %s "$proof" | base64)\"}" \
+    "http://gitea-web:3000/api/v1/repos/$(skey gitea gitea-web ADMIN_USER)/storage-check/contents/proof.txt"
+  expect "the file is in Gitea" "$proof" "$(gitea_file)"
+  realm="$(kc_realm create)"; [ -n "$realm" ] && ok "the realm is in Keycloak" || bad "the realm was not created"
+  kubectl -n gitea exec deploy/gitea-redis -- env REDISCLI_AUTH="$(skey gitea gitea-redis REDIS_PASSWORD)" redis-cli SET storage-check "$proof" >/dev/null
+  sleep 2   # Redis writes its log to disk every second
+  echo "== Replace every pod"
+  for app in $APPS; do kubectl -n "$app" delete pod --all --wait=true >/dev/null; done
+  while read -r app svc; do kubectl -n "$app" rollout status "deploy/$svc" --timeout=420s; done < "$APPS_FILE"
+  echo "== The data is still there"
+  expect "the file is still in Gitea" "$proof" "$(gitea_file)"
+  expect "the realm is still in Keycloak" "$realm" "$(kc_realm)"
+  expect "the key is still in Redis" "$proof" "$(kubectl -n gitea exec deploy/gitea-redis -- env REDISCLI_AUTH="$(skey gitea gitea-redis REDIS_PASSWORD)" redis-cli GET storage-check)"
+  app_checks
+  result
+}
+
 do_clean() {
   local app svc
   for app in $APPS; do kubectl delete namespace "$app" --ignore-not-found --wait=true; done
@@ -207,7 +256,8 @@ case "$CMD" in
   deploy) do_deploy ;;
   test)   do_test ;;
   rotate) do_rotate ;;
+  restart) do_restart ;;
   clean)  do_clean ;;
   all)    do_vault; do_deploy; do_test ;;
-  *) echo "Usage: $0 [images|vault|deploy|test|rotate|clean]" >&2; exit 1 ;;
+  *) echo "Usage: $0 [images|vault|deploy|test|rotate|restart|clean]" >&2; exit 1 ;;
 esac

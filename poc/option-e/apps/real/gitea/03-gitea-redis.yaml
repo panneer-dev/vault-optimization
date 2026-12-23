@@ -25,6 +25,17 @@ spec:
     - kind: Deployment
       name: gitea-redis
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitea-redis
+  namespace: gitea
+  labels: {app.kubernetes.io/part-of: gitea, app.kubernetes.io/name: gitea-redis}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ${STORAGE_CLASS}      # filled in by scripts/12-real-apps.sh, default poc-local
+  resources: {requests: {storage: 1Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,13 +58,15 @@ spec:
         - name: redis
           image: docker.io/library/redis:7.4
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "exec redis-server --save '' --requirepass \"$REDIS_PASSWORD\""]
+          command: ["sh", "-c", "exec redis-server --dir /data --appendonly yes --requirepass \"$REDIS_PASSWORD\""]
           env:
             - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: gitea-redis-secrets, key: REDIS_PASSWORD}}}
           ports: [{containerPort: 6379}]
           readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 5}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: gitea-redis}}]
 ---
 apiVersion: v1
 kind: Service

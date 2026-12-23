@@ -7,7 +7,9 @@
 #
 # Usage:
 #   install-cluster.sh kernel                 set a node kernel with VXLAN (once per Mac)
-#   install-cluster.sh create                 create the cluster and install Calico
+#   install-cluster.sh create                 create the cluster, install Calico and local storage, and load
+#                                             the Gitea and Keycloak images (LOAD_REAL_APPS=false skips them)
+#   install-cluster.sh storage                add local storage and those images to an existing cluster
 #   install-cluster.sh tunnel [--stop]        (re)start the container exec tunnel to the API server
 #   install-cluster.sh images --all           pull every POC image on the Mac and load it into the nodes
 #   install-cluster.sh images [--watch]       relay images that pods are stuck on (safety net)
@@ -182,6 +184,16 @@ install_calico() {
   k wait --for=condition=Ready nodes --all --timeout=10m
 }
 
+# Storage class poc-local, and the Gitea and Keycloak images, so that scripts/12-real-apps.sh needs no
+# download later. Everything is pulled on the Mac and imported into the nodes.
+install_storage() {
+  "$HERE/../../scripts/install-storage.sh"
+  if [ "${LOAD_REAL_APPS:-true}" = true ]; then
+    log "Loading the Gitea and Keycloak images into the nodes (pulled on the Mac)"
+    "$HERE/../../scripts/preload-images.sh" real || warn "Some images were not loaded; scripts/12-real-apps.sh tries again"
+  fi
+}
+
 # cluster_exists: the cluster command lists it, or its control-plane node container answers.
 cluster_exists() {
   cluster_cmd list 2>/dev/null | awk '{print $1}' | grep -qx "$CLUSTER_NAME" && return 0
@@ -194,7 +206,7 @@ cmd_create() {
   [ "$KUBE_ACCESS" = exec ] || need kubectl
   ensure_system
   if cluster_exists; then
-    log "Cluster $CLUSTER_NAME already exists: nothing to create ($0 delete to start over)"; return 0
+    log "Cluster $CLUSTER_NAME already exists: nothing to create ($0 storage adds local storage to it, $0 delete to start over)"; return 0
   fi
   local args=(create --name "$CLUSTER_NAME" --node-image "$NODE_IMAGE" --cni NONE --cpus "$NODE_CPUS" --memory "$CP_MEMORY")
   [ "$WORKERS" -gt 0 ] && args+=(--workers "count=$WORKERS,cpus=$NODE_CPUS,memory=$WORKER_MEMORY")
@@ -213,6 +225,7 @@ cmd_create() {
   check_kernel
   nic_offload_off
   install_calico
+  install_storage
   relay_stop; trap - EXIT
   k get nodes -o wide
   if [ "$KUBE_ACCESS" = exec ]; then
@@ -241,6 +254,7 @@ case "${1:-}" in
   exists) if cluster_exists; then echo "$CLUSTER_NAME exists"; else echo "$CLUSTER_NAME not found"; exit 1; fi ;;
   create) cmd_create ;;
   tunnel) shift; cmd_tunnel "$@" ;;
+  storage) ensure_system; cluster_exists || die "Cluster $CLUSTER_NAME not found: run $0 create"; install_storage ;;
   delete) cmd_delete ;;
   images)
     case "${2:-}" in

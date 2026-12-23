@@ -25,6 +25,17 @@ spec:
   # No rolloutRestartTargets: Postgres reads POSTGRES_PASSWORD only when it creates an empty
   # database. A restart would not change the password; ALTER ROLE does (scripts/12-real-apps.sh rotate).
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitea-db
+  namespace: gitea
+  labels: {app.kubernetes.io/part-of: gitea, app.kubernetes.io/name: gitea-db}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ${STORAGE_CLASS}      # filled in by scripts/12-real-apps.sh, default poc-local
+  resources: {requests: {storage: 1Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -57,7 +68,7 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
           volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
-      volumes: [{name: data, emptyDir: {}}]     # POC only: the data is lost when the pod is replaced
+      volumes: [{name: data, persistentVolumeClaim: {claimName: gitea-db}}]
 ---
 apiVersion: v1
 kind: Service

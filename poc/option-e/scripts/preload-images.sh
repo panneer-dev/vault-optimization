@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pulls every image the POC needs on the Mac and imports it into each cluster node with ctr,
-# because the node VMs have no internet. Runs automatically from install-cluster.sh (calico),
+# because the node VMs have no internet. Runs automatically from install-cluster.sh (calico, storage, real),
 # 01-create-lab.sh (vault, vso) and 02-deploy-apps.sh (apps); run it by hand to pre-stage all.
-# Usage: scripts/preload-images.sh [calico|vault|vso|apps|real|csi|db|list|all]...   (default: all = calico vault vso apps)
+# Usage: scripts/preload-images.sh [calico|vault|vso|apps|storage|real|csi|db|list|all]...   (default: all = calico storage vault vso apps real)
 #   list   print the images without loading them
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +25,8 @@ images_for() {
       chart_images hashicorp/vault-secrets-operator "" -f "$ROOT/platform/vso-values.yaml" ;;
     apps)
       manifest_images "$ROOT"/apps/*/0[1-9]-*.yaml ;;
+    storage)
+      manifest_images "$ROOT"/platform/local-storage/local-storage.yaml ;;
     real)
       manifest_images "$ROOT"/apps/real/*/0[1-9]-*.yaml ;;
     csi)
@@ -43,11 +45,11 @@ LIST_ONLY=false; SETS=()
 for a in "${@:-all}"; do
   case "$a" in
     list) LIST_ONLY=true ;;
-    all)  SETS+=(calico vault vso apps) ;;
+    all)  SETS+=(calico storage vault vso apps real) ;;
     *)    SETS+=("$a") ;;
   esac
 done
-[ "${#SETS[@]}" -gt 0 ] || SETS=(calico vault vso apps)
+[ "${#SETS[@]}" -gt 0 ] || SETS=(calico storage vault vso apps real)
 
 IMAGES="$(for s in ${SETS[@]+"${SETS[@]}"}; do images_for "$s"; done | awk 'NF' | sort -u)"
 if [ "$LIST_ONLY" = true ]; then echo "$IMAGES"; exit 0; fi

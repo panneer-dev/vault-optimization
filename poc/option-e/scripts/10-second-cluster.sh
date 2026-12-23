@@ -120,7 +120,7 @@ set_issuer() {
 cmd_create() {
   require_vault || exit 1
   echo "== Cluster 2: $C2 (${CLUSTER2_WORKERS:-0} worker(s)); cluster 1 ($C1) keeps running"
-  CLUSTER_NAME="$C2" KUBE_NODE="$C2" WORKERS="${CLUSTER2_WORKERS:-0}" TUNNEL_PORT="${CLUSTER2_TUNNEL_PORT:-7500}" \
+  CLUSTER_NAME="$C2" KUBE_NODE="$C2" WORKERS="${CLUSTER2_WORKERS:-0}" TUNNEL_PORT="${CLUSTER2_TUNNEL_PORT:-7500}" LOAD_REAL_APPS=false \
     "$ROOT/platform/apple-container/install-cluster.sh" create
   # Control plane only: let it run the apps.
   k2 taint nodes --all node-role.kubernetes.io/control-plane- >/dev/null 2>&1 || true

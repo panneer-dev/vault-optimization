@@ -6,6 +6,7 @@
 #   VAULT_TARGET=local-ent:           Vault Enterprise in the cluster, needs VAULT_LICENSE
 #   VAULT_TARGET=test-ent | external-ent: no Vault in the cluster; VSO points at that Vault
 #   (profiles: config/targets/*.env)
+#   WITH_REAL_APPS=true: also configure Vault (Option E) and deploy and test Gitea and Keycloak (local Vault only)
 # Needs: jq, helm, socat, vault CLI (brew tap hashicorp/tap && brew install hashicorp/tap/vault; optional for a local Vault), Apple container (apple); kubectl + helm on the Mac only for KUBE_ACCESS=tunnel|direct or kind.
 #   KUBE_ACCESS=exec (default): kubectl/helm run inside the node via container exec (lib/kube-access.sh)
 set -euo pipefail
@@ -58,4 +59,11 @@ if [ "$VAULT_MODE" = local ]; then
   echo "Vault API and UI: http://127.0.0.1:8200 (token root). Restart the forward after a sleep: scripts/forward.sh vault vault 8200"
 else
   echo "Now log in to $VAULT_ADDR (e.g. vault login -method=oidc) and run the vault/ scripts"
+fi
+
+if [ "${WITH_REAL_APPS:-false}" = true ]; then
+  [ "$VAULT_MODE" = local ] || { echo "WITH_REAL_APPS needs the Vault in the cluster; with $VAULT_TARGET run vault/01-base.sh, vault/02-option-e-jwt.sh and scripts/12-real-apps.sh yourself" >&2; exit 1; }
+  "$ROOT/vault/01-base.sh"
+  "$ROOT/vault/02-option-e-jwt.sh"
+  "$ROOT/scripts/12-real-apps.sh"
 fi

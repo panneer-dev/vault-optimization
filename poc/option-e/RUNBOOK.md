@@ -45,6 +45,8 @@ k -n vault-secrets-operator-system get pods       # Running
 curl -s http://127.0.0.1:8200/v1/sys/health       # "initialized":true,"sealed":false
 ```
 
+Set `WITH_REAL_APPS=true` to also configure Vault and deploy Gitea and Keycloak (see "Optional: two real apps").
+
 If it fails:
 * Image pull error: `scripts/preload-images.sh vault vso`, then `k -n vault delete pod vault-0`.
 * curl gets no answer: `scripts/forward.sh vault vault 8200` (also after the Mac sleeps).
@@ -318,10 +320,21 @@ current injector cannot support. Run this after steps 1 and 2; the sample apps c
 
 (`appno3` and `appno4` belong to the GitOps example.)
 
+The cluster install prepares everything they need: `install-cluster.sh create` installs local storage
+(storage class `poc-local`) and loads all images into the nodes. The nodes download nothing.
+
 ```bash
+platform/apple-container/install-cluster.sh storage   # only for a cluster created before this was added
 scripts/12-real-apps.sh            # Vault setup, deploy, test: ends with 26 passed, 0 failed
+scripts/12-real-apps.sh restart    # writes data, replaces every pod, checks the data: 8 passed, 0 failed
 scripts/12-real-apps.sh rotate     # changes the Redis and Keycloak database passwords: 9 passed, 0 failed
 scripts/04-license-report.sh       # 2 more clients: gitea and keycloak
+```
+
+For a new lab, one command does step 1, the Option E part of step 2, and both real apps:
+
+```bash
+WITH_REAL_APPS=true scripts/01-create-lab.sh
 ```
 
 Open them in a browser. The user is `poc-admin`; the password is in Vault:
@@ -341,10 +354,13 @@ Good to know:
   (`scripts/06-csi-dynamic.sh`).
 * **Keycloak's admin password in Vault is used only on the first start.** Later changes in Vault do not
   reach Keycloak. Gitea's admin password follows Vault each time gitea-web restarts.
-* **There are no persistent volumes.** A replaced database pod starts empty, and a restart of gitea-web
-  (which `rotate` causes) loses its Git repositories. Use a PersistentVolumeClaim for data you want to keep.
+* **Data is on persistent volumes** (`k get pvc -A`): one each for gitea-web, gitea-db, gitea-redis and
+  keycloak-db. It survives pod restarts. Each volume is a folder on one node (`/opt/poc-local-storage`), so it
+  is tied to that node and is lost with the cluster. `clean` deletes it.
+* **On-prem storage:** use your cluster's own storage class: `STORAGE_CLASS=<class> scripts/12-real-apps.sh deploy`.
 * **Memory:** about 0.8 GB for both apps; Keycloak uses most of it.
-* **Your own registry:** mirror the four images (`scripts/12-real-apps.sh images`) and keep their paths, then run
+* **Your own registry:** mirror the images that `scripts/12-real-apps.sh images` lists (four for the apps, two for
+  local storage; set `STORAGE_CLASS` to leave those two out) and keep their paths, then run
   `IMAGE_REGISTRY=registry.example.com scripts/12-real-apps.sh deploy`. There is no chart to mirror.
 * Remove them with `scripts/12-real-apps.sh clean`. Do this before `scripts/reset-vault.sh`: a new Vault
   gets new passwords, which the running databases would refuse.

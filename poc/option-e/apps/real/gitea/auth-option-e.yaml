@@ -1,0 +1,49 @@
+# Option E: JWT auth. All services of this app map to ONE Vault entity (alias = namespace).
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: gitea-web
+  namespace: gitea
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: gitea-web                  # one Vault role per microservice
+    serviceAccount: gitea-web
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: gitea-db
+  namespace: gitea
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: gitea-db                  # one Vault role per microservice
+    serviceAccount: gitea-db
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: gitea-redis
+  namespace: gitea
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: gitea-redis                  # one Vault role per microservice
+    serviceAccount: gitea-redis
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600

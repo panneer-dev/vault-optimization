@@ -6,7 +6,7 @@ trap 'echo "xx stopped (exit $?) at ${BASH_SOURCE[0]:-}:${LINENO}: ${BASH_COMMAN
 export POC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 # kubectl/helm access to the cluster (KUBE_ACCESS=exec by default: run inside the node).
 . "$POC_ROOT/lib/kube-access.sh"
-export APPS_FILE="$POC_ROOT/apps/apps.txt"   # lines of "<app> <microservice>"
+export APPS_FILE="${POC_APPS_FILE:-$POC_ROOT/apps/apps.txt}"   # lines of "<app> <microservice>"; scripts/12-real-apps.sh sets POC_APPS_FILE
 
 # KV layout: <KV_MOUNT>/<org>/<datacenter>/<environment>/<application number>/<service>
 #   e.g. secret/testorg/us-east/dev/appno1/payments-api. The environment comes before the application.

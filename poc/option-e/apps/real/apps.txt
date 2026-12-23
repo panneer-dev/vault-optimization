@@ -1,0 +1,5 @@
+gitea gitea-web
+gitea gitea-db
+gitea gitea-redis
+keycloak keycloak-server
+keycloak keycloak-db

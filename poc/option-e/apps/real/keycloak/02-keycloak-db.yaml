@@ -1,0 +1,69 @@
+# keycloak-db: the stock Postgres image. Its user and password come from a plain Kubernetes Secret that
+# VSO syncs from Vault. The app's server holds the same password in its own Vault path.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak-db
+  namespace: keycloak
+  labels: {app.kubernetes.io/part-of: keycloak, app.kubernetes.io/name: keycloak-db}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: keycloak-db
+  namespace: keycloak
+spec:
+  vaultAuthRef: keycloak-db
+  mount: ${KV_MOUNT}                  # filled in by render_app (vault/00-env.sh)
+  type: kv-v2
+  path: ${KV_PATH}                    # <org>/<datacenter>/<env>/<app number>/<service>
+  refreshAfter: 30s
+  hmacSecretData: true
+  destination:
+    name: keycloak-db-secrets
+    create: true
+  # No rolloutRestartTargets: Postgres reads POSTGRES_PASSWORD only when it creates an empty
+  # database. A restart would not change the password; ALTER ROLE does (scripts/12-real-apps.sh rotate).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak-db
+  namespace: keycloak
+  labels: {app.kubernetes.io/part-of: keycloak, app.kubernetes.io/name: keycloak-db}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: keycloak-db}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: keycloak, app.kubernetes.io/name: keycloak-db}
+    spec:
+      serviceAccountName: keycloak-db
+      automountServiceAccountToken: false     # the app never talks to Kubernetes or Vault
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: POSTGRES_DB, value: keycloak}
+            - {name: POSTGRES_USER, valueFrom: {secretKeyRef: {name: keycloak-db-secrets, key: DB_USER}}}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: keycloak-db-secrets, key: DB_PASSWORD}}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -d, keycloak]}, periodSeconds: 5}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, emptyDir: {}}]     # POC only: the data is lost when the pod is replaced
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-db
+  namespace: keycloak
+spec:
+  selector: {app.kubernetes.io/name: keycloak-db}
+  ports: [{port: 5432, targetPort: 5432}]

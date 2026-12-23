@@ -302,6 +302,53 @@ Notes:
 * Remove it with `scripts/10-second-cluster.sh delete` (us-west roles, policies and secrets, cluster 2's keys on the mounts, NodePort and cluster 2), or `clean` to keep the cluster.
 * With `test-ent` / `external-ent`, cluster 2's VSO uses `VAULT_ADDR_IN_CLUSTER`, like cluster 1, and no NodePort is created.
 
+## Optional: two real apps, Gitea and Keycloak (Option E)
+
+The sample apps only print their secrets. These two are complete open source products on their stock
+images. They read plain Kubernetes Secrets and know nothing about Vault, like the vendor products the
+current injector cannot support. Run this after steps 1 and 2; the sample apps can run next to them.
+
+| App | Number | Service | Image | What it reads from Vault |
+|---|---|---|---|---|
+| gitea (Git server) | `appno5` | gitea-web | `docker.io/gitea/gitea:28.5.0-rootless` | database, Redis and admin passwords, encryption key |
+| | | gitea-db | `docker.io/library/postgres:16-alpine` | database password |
+| | | gitea-redis | `docker.io/library/redis:7.4` | Redis password |
+| keycloak (login server) | `appno6` | keycloak-server | `docker.io/keycloak/keycloak:26.8.4` | database and first admin passwords |
+| | | keycloak-db | `docker.io/library/postgres:16-alpine` | database password |
+
+(`appno3` and `appno4` belong to the GitOps example.)
+
+```bash
+scripts/12-real-apps.sh            # Vault setup, deploy, test: ends with 26 passed, 0 failed
+scripts/12-real-apps.sh rotate     # changes the Redis and Keycloak database passwords: 9 passed, 0 failed
+scripts/04-license-report.sh       # 2 more clients: gitea and keycloak
+```
+
+Open them in a browser. The user is `poc-admin`; the password is in Vault:
+
+```bash
+scripts/forward.sh gitea gitea-web 3000                # http://127.0.0.1:3000
+scripts/forward.sh keycloak keycloak-server 8080       # http://127.0.0.1:8080
+v kv get -field=ADMIN_PASSWORD secret/testorg/us-east/dev/appno5/gitea-web
+v kv get -field=ADMIN_PASSWORD secret/testorg/us-east/dev/appno6/keycloak-server
+```
+
+Good to know:
+* **Shared passwords are stored twice.** Each service reads only its own path, so the database password
+  is in both `gitea-web` and `gitea-db`. Change both paths together, as `rotate` does.
+* **Postgres does not take a new password from its Secret** once the database exists. Change it in
+  Postgres first (`ALTER ROLE`), then in Vault. Vault's database engine does both by itself
+  (`scripts/06-csi-dynamic.sh`).
+* **Keycloak's admin password in Vault is used only on the first start.** Later changes in Vault do not
+  reach Keycloak. Gitea's admin password follows Vault each time gitea-web restarts.
+* **There are no persistent volumes.** A replaced database pod starts empty, and a restart of gitea-web
+  (which `rotate` causes) loses its Git repositories. Use a PersistentVolumeClaim for data you want to keep.
+* **Memory:** about 0.8 GB for both apps; Keycloak uses most of it.
+* **Your own registry:** mirror the four images (`scripts/12-real-apps.sh images`) and keep their paths, then run
+  `IMAGE_REGISTRY=registry.example.com scripts/12-real-apps.sh deploy`. There is no chart to mirror.
+* Remove them with `scripts/12-real-apps.sh clean`. Do this before `scripts/reset-vault.sh`: a new Vault
+  gets new passwords, which the running databases would refuse.
+
 ## 5. Clean up Option E
 
 Option D gets its own clean count: remove the apps, reset Vault, and configure it again.
@@ -312,6 +359,7 @@ scripts/02-deploy-apps.sh clean    # apps, VaultAuths, synced Secrets, scale-tes
 scripts/08-cross-namespace.sh clean # only if you ran the cross-namespace example
 scripts/09-multi-env.sh clean      # only if you ran the qa/test/perf example
 scripts/10-second-cluster.sh clean # only if you ran the second-cluster example (delete also removes cluster 2)
+scripts/12-real-apps.sh clean      # only if you ran the real apps (Gitea and Keycloak)
 scripts/reset-vault.sh             # empty Vault, client counts at zero
 vault/01-base.sh
 vault/03-option-d.sh               # Option D only needs the base policies and the kubernetes mount

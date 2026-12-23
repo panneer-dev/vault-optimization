@@ -1,0 +1,33 @@
+# Option E: JWT auth. All services of this app map to ONE Vault entity (alias = namespace).
+
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: keycloak-server
+  namespace: keycloak
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: keycloak-server                  # one Vault role per microservice
+    serviceAccount: keycloak-server
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: keycloak-db
+  namespace: keycloak
+  labels: {poc.model: option-e}
+spec:
+  # vaultConnectionRef omitted: uses the operator's default VaultConnection (set in helm values)
+  method: jwt
+  mount: jwt-k8s                 # Option E: ONE shared JWT mount for the platform
+  jwt:
+    role: keycloak-db                  # one Vault role per microservice
+    serviceAccount: keycloak-db
+    audiences: ["vault"]
+    tokenExpirationSeconds: 600
